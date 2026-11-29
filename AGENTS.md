@@ -47,6 +47,43 @@ Les instructions explicites et récentes de l'utilisateur priment. Consigne
 alors leur portée exacte dans le registre : source, date, et ce qu'elles
 décident ou laissent ouvert.
 
+## Conformité des montants et des textes
+
+Règle permanente (consigne utilisateur du 2026-11-27). Avant toute
+modification d'un prix, montant, formule, arrondi, délai ou texte visible :
+
+- Retrouve les décisions applicables dans `docs/product/DECISIONS.md`, puis
+  les exigences et critères concernés dans le SRS.
+- Vérifie leur statut et leur source : une proposition ou un comportement
+  existant ne vaut pas validation.
+- En cas de contradiction ou de règle manquante, n'invente pas de solution
+  produit : isole précisément le point à trancher, avec un exemple.
+
+Montants :
+
+- Vérifie la source, l'unité, le périmètre, la formule, les bornes et
+  l'arrondi.
+- Distingue montant annoncé (offre), contractuel (figé au contrat),
+  reconnu (information, MNT-06) et réellement versé (aucun à ce jour).
+- Ne modifie aucun contrat signé ni montant reconnu sans décision explicite.
+
+Textes :
+
+- Vérifie leur exactitude par rapport aux règles validées **et** au
+  fonctionnement réellement livré.
+- Ne promets aucun avantage, paiement, remboursement, délai ou envoi non
+  disponible.
+- Vérifie la cohérence FR/EN et entre écrans, notifications (textes
+  produits en SQL compris), e-mails et contrats concernés.
+
+Après modification :
+
+- Contrôle les autres endroits qui présentent la même information.
+- Effectue les vérifications proportionnées au changement (voir « Bases et
+  tests »).
+- Indique dans le compte rendu les décisions de référence et les écarts
+  restants.
+
 ## Stack
 
 Les versions sont celles de `package.json` ; ne les recopie pas ailleurs.
