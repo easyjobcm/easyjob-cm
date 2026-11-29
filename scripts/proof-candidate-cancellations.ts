@@ -267,6 +267,13 @@ async function realSession(email: string): Promise<Session> {
   return { client, cookie, userId: data.user.id };
 }
 
+// Avis de désistement à l'entreprise : aucun plan, délai ni classement.
+// Un délai (« 48 h », « 48 heures », « J−48 », « 24 h »…) est refusé ; une
+// heure du texte (« 23:48 », « 10:24 ») ne l'est pas : le chiffre précédé de
+// « : » ou d'un autre chiffre fait partie d'une heure ou d'un nombre.
+const FORBIDDEN_COMPANY_NOTICE =
+  /premium|free|(?<![\d:])(?:48|24)\s*(?:h\b|heures?\b|hours?\b)|\b[JD]\s*[−-]\s*(?:48|24)\b|hors délai|délai|sanction/i;
+
 let passCount = 0;
 let failCount = 0;
 function report(name: string, ok: boolean, detail?: unknown) {
@@ -781,6 +788,40 @@ async function main() {
           (n.data as { kind?: string } | null)?.kind ===
           "candidate_cancellation",
       );
+      // Garde du texte interdit elle-même : une heure « 23:48 » passe, toute
+      // mention du délai est refusée (ancien motif /48/ : échec selon la minute).
+      const accepted = [
+        "CF s'est désisté(e) de « Accueil (salle A) » : 29/11/2026 23:48 (heure de Douala).",
+        'CF withdrew from "Accueil": 2026-11-29 10:24 (Douala time).',
+        "CF s'est désisté(e) : 29/11/2026 23:48, 30/11/2026 00:48 (heure de Douala).",
+      ];
+      const rejected = [
+        "Désistement dans les 48 h.",
+        "Désistement dans les 48 heures.",
+        "Withdrawal within 48 hours.",
+        "Annulation à J−48.",
+        "Annulation à J-48 h.",
+        "Plus de 48h avant le début.",
+        "Préavis de 24 h.",
+        "Annulation hors délai.",
+        "Candidat Premium.",
+        "Manquement : sanction.",
+      ];
+      const guardOk =
+        accepted.every((t) => !FORBIDDEN_COMPANY_NOTICE.test(t)) &&
+        rejected.every((t) => FORBIDDEN_COMPANY_NOTICE.test(t));
+      report(
+        "A0 garde du texte de l'avis : heures « 23:48 », « 10:24 » acceptées ; délai (48 h, 48 heures, 48 hours, J−48, 48h, 24 h), plan et sanction refusés",
+        guardOk,
+        guardOk
+          ? undefined
+          : {
+              acceptedWrongly: accepted.filter((t) =>
+                FORBIDDEN_COMPANY_NOTICE.test(t),
+              ),
+              missed: rejected.filter((t) => !FORBIDDEN_COMPANY_NOTICE.test(t)),
+            },
+      );
       report(
         "A1 annulation à la limite exacte (Free, J−48 h) : sans sanction ni justificatif ; mission annulée, place libérée, entreprise prévenue sans classement ni plan",
         atLimit.error === null &&
@@ -790,9 +831,7 @@ async function main() {
           appAfter?.status === "withdrawn" &&
           (jobAfter ?? []).reduce((s, d) => s + d.positions_filled, 0) === 1 &&
           notif.length === 1 &&
-          !/premium|free|48|24 h|hors délai|délai|sanction/i.test(
-            notif[0].body,
-          ),
+          !FORBIDDEN_COMPANY_NOTICE.test(notif[0].body),
         { atLimit, mAfter, appAfter, notif: notif.map((n) => n.body) },
       );
       // 1 µs après la limite : hors délai ; motif puis choix exigés.
