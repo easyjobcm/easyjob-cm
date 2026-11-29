@@ -24,7 +24,11 @@ export function ContractTermsCard({
   const { t, locale } = useI18n();
   const tc = t.contract;
   const { terms, days, pay } = contract;
-  const multi = days.length > 1;
+  // [UV] 2026-11-27 : contrat d'un remplaçant (ANN-19) → « Remplacement ·
+  // N journées », liste des journées même pour une seule, et engagement sur
+  // toutes les journées listées.
+  const replacement = terms.replacement?.kind === "remaining_days";
+  const multi = days.length > 1 || (replacement && days.length > 0);
   const sameDay = !terms.end_date || terms.end_date === terms.start_date;
 
   return (
@@ -50,13 +54,23 @@ export function ContractTermsCard({
               aria-label={tc.dates}
             />
             <div className="min-w-0">
-              <p className="font-medium">
-                {terms.schedule_format === "per_day"
-                  ? t.schedule.formats.per_day.title
-                  : t.schedule.formats.full_period.title}
+              <p className="font-medium" data-testid="contract-days-title">
+                {replacement
+                  ? tc.replacementTitle
+                  : terms.schedule_format === "per_day"
+                    ? t.schedule.formats.per_day.title
+                    : t.schedule.formats.full_period.title}
                 {" · "}
                 {plural(days.length, t.schedule.dayCount, locale)}
               </p>
+              {replacement && (
+                <p
+                  className="text-xs text-muted-foreground"
+                  data-testid="contract-replacement-commitment"
+                >
+                  {tc.replacementCommitment}
+                </p>
+              )}
               <ul className="mt-1 space-y-0.5 text-sm">
                 {days.map((d) => (
                   <li key={d.date} data-testid="contract-day">
@@ -107,6 +121,14 @@ export function ContractTermsCard({
             {[terms.address, terms.city].filter(Boolean).join(", ") || "—"}
           </span>
         </div>
+        {replacement && (
+          <p
+            className="rounded-lg bg-primary/5 p-2 text-xs text-muted-foreground"
+            data-testid="contract-replacement"
+          >
+            {tc.replacementNotice}
+          </p>
+        )}
         <div className="pt-2 border-t space-y-0.5">
           <p className="text-sm text-muted-foreground">{tc.pay}</p>
           {/* Seules les conditions forfaitaires en XAF sont affichées :

@@ -30,6 +30,9 @@ export const contractTermsSchema = z
         }),
       )
       .nullish(),
+    // Lot 17d-4c (ANN-19) : contrat d'un remplaçant limité aux journées
+    // restantes d'une période commencée (marque seulement).
+    replacement: z.object({ kind: z.string() }).partial().nullish(),
   })
   .partial();
 

@@ -5,7 +5,10 @@
  * Entrées : les seuls paramètres publics figés par la base à la première
  * tentative (offre, ville, journées de la portée, fermeture du cycle,
  * langue). Jamais : motif du désistement, identité du candidat désisté,
- * justificatif, coordonnées, plan, montant. Rendu déterministe : les
+ * justificatif, coordonnées, plan, montant. Journées restantes d'une période
+ * commencée (`kind = "remaining_days"`, ANN-19, `[UV]` 2026-11-27) : une
+ * phrase précise que le remplacement ne concerne que ces journées et renvoie
+ * à l'offre pour le montant. Rendu déterministe : les
  * reprises renvoient exactement le même contenu (clé d'idempotence).
  *
  * Le lien ouvre l'offre : il ne porte aucun jeton et ne confirme rien.
@@ -23,6 +26,8 @@ export const replacementRenderSchema = z.object({
   title: z.string().min(1).max(300),
   city: z.string().max(120).nullable().optional(),
   closes_at: z.string().min(1),
+  // Absent (rendu figé avant 17d-4c) ou inconnu : cycle ordinaire.
+  kind: z.enum(["scope", "remaining_days"]).optional().catch(undefined),
   days: z
     .array(z.object({ starts_at: z.string(), ends_at: z.string() }))
     .min(1)
@@ -87,6 +92,7 @@ export function renderReplacementAlert(
     date: doualaFullDateTime(r.closes_at, r.locale),
   });
   const manage = fill(dict.manage, { url: manageUrl });
+  const remainingOnly = r.kind === "remaining_days" ? dict.remainingOnly : null;
 
   const text = [
     dict.heading,
@@ -96,6 +102,7 @@ export function renderReplacementAlert(
     dict.days,
     ...dayLines.map((l) => `- ${l}`),
     "",
+    ...(remainingOnly ? [remainingOnly, ""] : []),
     closes,
     dict.action,
     "",
@@ -121,6 +128,7 @@ export function renderReplacementAlert(
     `<ul style="margin:0 0 12px;padding-left:20px;font-size:15px;line-height:1.5;color:#1f2937;">${dayLines
       .map((l) => `<li>${escapeHtml(l)}</li>`)
       .join("")}</ul>`,
+    remainingOnly ? p(escapeHtml(remainingOnly)) : "",
     p(escapeHtml(closes)),
     p(escapeHtml(dict.action)),
     `<p style="margin:20px 0;"><a href="${escapeHtml(offerUrl)}" style="display:inline-block;background:#7C3AED;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:15px;font-weight:bold;">${escapeHtml(dict.button)}</a></p>`,

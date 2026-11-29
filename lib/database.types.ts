@@ -5159,6 +5159,67 @@ export type Database = {
           },
         ]
       }
+      replacement_cycle_days: {
+        Row: {
+          created_at: string
+          cycle_id: string
+          day_date: string
+          end_time: string
+          ends_at: string
+          job_day_id: string | null
+          planned_minutes: number
+          source_mission_day_id: string
+          start_time: string
+          starts_at: string
+        }
+        Insert: {
+          created_at?: string
+          cycle_id: string
+          day_date: string
+          end_time: string
+          ends_at: string
+          job_day_id?: string | null
+          planned_minutes: number
+          source_mission_day_id: string
+          start_time: string
+          starts_at: string
+        }
+        Update: {
+          created_at?: string
+          cycle_id?: string
+          day_date?: string
+          end_time?: string
+          ends_at?: string
+          job_day_id?: string | null
+          planned_minutes?: number
+          source_mission_day_id?: string
+          start_time?: string
+          starts_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "replacement_cycle_days_cycle_id_fkey"
+            columns: ["cycle_id"]
+            isOneToOne: false
+            referencedRelation: "replacement_cycles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycle_days_job_day_id_fkey"
+            columns: ["job_day_id"]
+            isOneToOne: false
+            referencedRelation: "job_days"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycle_days_source_mission_day_id_fkey"
+            columns: ["source_mission_day_id"]
+            isOneToOne: false
+            referencedRelation: "mission_days"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       replacement_cycle_events: {
         Row: {
           created_at: string
@@ -5287,7 +5348,7 @@ export type Database = {
           {
             foreignKeyName: "replacement_cycle_sources_mission_id_fkey"
             columns: ["mission_id"]
-            isOneToOne: true
+            isOneToOne: false
             referencedRelation: "missions"
             referencedColumns: ["id"]
           },
@@ -5299,13 +5360,25 @@ export type Database = {
           closes_at: string
           company_cancellation_id: string | null
           company_id: string
+          contract_pay: number | null
           id: string
           job_day_id: string | null
           job_id: string
+          kind: string
+          minutes_replaced: number | null
+          minutes_total: number | null
           opened_at: string
+          parent_cycle_id: string | null
+          pay_exact: number | null
+          pay_rounding: string | null
           places_cancelled: number
           places_filled: number
           places_released: number
+          source_application_id: string | null
+          source_cancellation_id: string | null
+          source_contract_id: string | null
+          source_mission_id: string | null
+          source_pay: number | null
           starts_at: string
         }
         Insert: {
@@ -5313,13 +5386,25 @@ export type Database = {
           closes_at: string
           company_cancellation_id?: string | null
           company_id: string
+          contract_pay?: number | null
           id?: string
           job_day_id?: string | null
           job_id: string
+          kind?: string
+          minutes_replaced?: number | null
+          minutes_total?: number | null
           opened_at?: string
+          parent_cycle_id?: string | null
+          pay_exact?: number | null
+          pay_rounding?: string | null
           places_cancelled?: number
           places_filled?: number
           places_released?: number
+          source_application_id?: string | null
+          source_cancellation_id?: string | null
+          source_contract_id?: string | null
+          source_mission_id?: string | null
+          source_pay?: number | null
           starts_at: string
         }
         Update: {
@@ -5327,13 +5412,25 @@ export type Database = {
           closes_at?: string
           company_cancellation_id?: string | null
           company_id?: string
+          contract_pay?: number | null
           id?: string
           job_day_id?: string | null
           job_id?: string
+          kind?: string
+          minutes_replaced?: number | null
+          minutes_total?: number | null
           opened_at?: string
+          parent_cycle_id?: string | null
+          pay_exact?: number | null
+          pay_rounding?: string | null
           places_cancelled?: number
           places_filled?: number
           places_released?: number
+          source_application_id?: string | null
+          source_cancellation_id?: string | null
+          source_contract_id?: string | null
+          source_mission_id?: string | null
+          source_pay?: number | null
           starts_at?: string
         }
         Relationships: [
@@ -5370,6 +5467,41 @@ export type Database = {
             columns: ["job_id"]
             isOneToOne: false
             referencedRelation: "jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_parent_cycle_id_fkey"
+            columns: ["parent_cycle_id"]
+            isOneToOne: false
+            referencedRelation: "replacement_cycles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_source_application_id_fkey"
+            columns: ["source_application_id"]
+            isOneToOne: false
+            referencedRelation: "job_applications"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_source_cancellation_id_fkey"
+            columns: ["source_cancellation_id"]
+            isOneToOne: false
+            referencedRelation: "candidate_cancellations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_source_contract_id_fkey"
+            columns: ["source_contract_id"]
+            isOneToOne: false
+            referencedRelation: "contracts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_source_mission_id_fkey"
+            columns: ["source_mission_id"]
+            isOneToOne: false
+            referencedRelation: "missions"
             referencedColumns: ["id"]
           },
         ]
@@ -5568,6 +5700,78 @@ export type Database = {
             columns: ["outbox_id"]
             isOneToOne: false
             referencedRelation: "replacement_email_outbox"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      replacement_open_refusals: {
+        Row: {
+          cancellation_id: string
+          company_id: string
+          created_at: string
+          detail: Json
+          job_id: string
+          mission_id: string
+          parent_cycle_id: string | null
+          reason: string
+          source_contract_id: string | null
+        }
+        Insert: {
+          cancellation_id: string
+          company_id: string
+          created_at?: string
+          detail: Json
+          job_id: string
+          mission_id: string
+          parent_cycle_id?: string | null
+          reason: string
+          source_contract_id?: string | null
+        }
+        Update: {
+          cancellation_id?: string
+          company_id?: string
+          created_at?: string
+          detail?: Json
+          job_id?: string
+          mission_id?: string
+          parent_cycle_id?: string | null
+          reason?: string
+          source_contract_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "replacement_open_refusals_cancellation_id_fkey"
+            columns: ["cancellation_id"]
+            isOneToOne: false
+            referencedRelation: "candidate_cancellations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_open_refusals_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_open_refusals_mission_id_fkey"
+            columns: ["mission_id"]
+            isOneToOne: false
+            referencedRelation: "missions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_open_refusals_parent_cycle_id_fkey"
+            columns: ["parent_cycle_id"]
+            isOneToOne: false
+            referencedRelation: "replacement_cycles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_open_refusals_source_contract_id_fkey"
+            columns: ["source_contract_id"]
+            isOneToOne: false
+            referencedRelation: "contracts"
             referencedColumns: ["id"]
           },
         ]
@@ -7090,9 +7294,12 @@ export type Database = {
           alerts_withheld: boolean
           closes_at: string
           confirmations: number
+          contract_pay: number
           cycle_id: string
           day_date: string
+          days: Json
           job_day_id: string
+          kind: string
           places_filled: number
           places_open: number
           places_released: number
@@ -7722,10 +7929,13 @@ export type Database = {
         Args: { p_job_id: string }
         Returns: {
           closes_at: string
+          contract_pay: number
           cycle_id: string
           day_date: string
+          days: Json
           ends_at: string
           job_day_id: string
+          kind: string
           my_application_id: string
           my_blocker: string
           my_status: Database["public"]["Enums"]["application_status"]
@@ -8017,6 +8227,21 @@ export type Database = {
         Returns: boolean
       }
       replacement_cycle_alert: { Args: { p_cycle_id: string }; Returns: number }
+      replacement_cycle_days_json: {
+        Args: { p_cycle_id: string }
+        Returns: Json
+      }
+      replacement_cycle_lineage: {
+        Args: { p_cycle_id: string }
+        Returns: {
+          cycle_id: string
+          depth: number
+        }[]
+      }
+      replacement_cycle_on_started_withdrawal: {
+        Args: { p_cancellation_id: string; p_mission_id: string }
+        Returns: string
+      }
       replacement_cycle_on_withdrawal: {
         Args: { p_cancellation_id: string; p_mission_id: string }
         Returns: string
@@ -8042,6 +8267,10 @@ export type Database = {
       }
       replacement_cycles_on_company_cancellation: {
         Args: { p_cancellation_id: string }
+        Returns: number
+      }
+      replacement_day_occupancy: {
+        Args: { p_date: string; p_job_id: string }
         Returns: number
       }
       replacement_email_address: {
