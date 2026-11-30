@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import useSWR from "swr";
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
@@ -23,9 +24,14 @@ import { createClient } from "@/lib/supabase/client";
 import { useLiveRefresh } from "@/lib/realtime/provider";
 import { useDeadlineNow } from "@/lib/realtime/use-deadline-now";
 import { doualaDateTime, doualaTime } from "@/lib/utils/douala-time";
-import { formatDayDate } from "@/lib/jobs/schedule";
+import { formatDayDate, formatDayHours } from "@/lib/jobs/schedule";
+import { MissionPay } from "@/components/jobs/mission-pay";
 import { loginHref } from "@/lib/auth/safe-redirect";
-import { replacementState } from "@/lib/validations/replacement";
+import {
+  replacementDays,
+  replacementState,
+  type ReplacementDay,
+} from "@/lib/validations/replacement";
 import type { Database } from "@/lib/database.types";
 
 type Cycle =
@@ -38,7 +44,45 @@ type Cycle =
  * n'est jamais réactivée), retrait. La base tranche tout ; l'écran relit
  * la RPC à chaque signal, reconnexion ou retour au premier plan, et se
  * ferme à l'heure du serveur.
+ *
+ * Lot 17d-4c (ANN-19) : cycle « journées restantes » d'une période
+ * commencée — journées figées (horaires du contrat source du candidat remplacé) et montant fixe
+ * du contrat proposé, présentés avant la confirmation.
  */
+function RemainingDays({
+  days,
+  pay,
+}: {
+  days: ReplacementDay[];
+  pay: number | null;
+}) {
+  const { t, locale } = useI18n();
+  const tr = t.replacement.candidate;
+  return (
+    <div className="space-y-2" data-testid="replacement-remaining">
+      <ul className="space-y-0.5 text-sm" data-testid="replacement-days">
+        {days.map((d) => (
+          <li key={d.date} data-testid="replacement-day">
+            {formatDayDate(d.date, locale)} ·{" "}
+            {formatDayHours(d, t.schedule.nextDay)}
+          </li>
+        ))}
+      </ul>
+      <div className="rounded-lg bg-primary/5 p-2">
+        <p className="text-xs text-muted-foreground">{tr.remainingPay}</p>
+        <MissionPay
+          amount={pay}
+          amountClassName="text-primary"
+          testId="replacement-pay"
+        />
+        <p className="mt-1 text-xs text-muted-foreground">
+          {tr.remainingPayBasis}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function ReplacementCycleCandidate({
   jobId,
   isLoggedIn,
@@ -141,6 +185,9 @@ export function ReplacementCycleCandidate({
     return open || !!c.my_application_id;
   });
   if (visible.length === 0) return null;
+  const targetDays =
+    target?.kind === "remaining_days" ? replacementDays(target.days) : [];
+  const consentText = targetDays.length > 0 ? tr.remainingConsent : tr.consent;
 
   return (
     <motion.section
@@ -156,7 +203,13 @@ export function ReplacementCycleCandidate({
           {tr.title}
         </h2>
       </div>
-      <p className="text-sm text-muted-foreground">{tr.intro}</p>
+      {/* Lot 17d-4c : les conditions d'un remplacement de journées
+          restantes diffèrent de l'offre (journées, montant). */}
+      <p className="text-sm text-muted-foreground">
+        {visible.some((c) => c.kind === "remaining_days")
+          ? tr.introRemaining
+          : tr.intro}
+      </p>
       <ul className="space-y-3">
         {visible.map((c) => {
           const closesAt = Date.parse(c.closes_at);
@@ -164,6 +217,8 @@ export function ReplacementCycleCandidate({
           const state =
             dbState === "cancelled" || now < closesAt ? dbState : "closed";
           const status = c.my_status;
+          const frozen =
+            c.kind === "remaining_days" ? replacementDays(c.days) : [];
           return (
             <li
               key={c.cycle_id}
@@ -174,15 +229,25 @@ export function ReplacementCycleCandidate({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-medium">
-                  {c.day_date
-                    ? tr.day.replace(
-                        "{date}",
-                        formatDayDate(c.day_date, locale),
-                      )
-                    : tr.period.replace(
-                        "{date}",
-                        doualaDateTime(c.starts_at, locale),
-                      )}
+                  {frozen.length > 0
+                    ? `${plural(frozen.length, tr.remaining, locale)} · ${tr.remainingRange
+                        .replace(
+                          "{start}",
+                          formatDayDate(frozen[0].date, locale),
+                        )
+                        .replace(
+                          "{end}",
+                          formatDayDate(frozen[frozen.length - 1].date, locale),
+                        )}`
+                    : c.day_date
+                      ? tr.day.replace(
+                          "{date}",
+                          formatDayDate(c.day_date, locale),
+                        )
+                      : tr.period.replace(
+                          "{date}",
+                          doualaDateTime(c.starts_at, locale),
+                        )}
                 </p>
                 {state === "open" ? (
                   <Badge variant="secondary">
@@ -203,11 +268,18 @@ export function ReplacementCycleCandidate({
                   </Badge>
                 )}
               </div>
+              {frozen.length > 0 && (
+                <RemainingDays days={frozen} pay={c.contract_pay} />
+              )}
               <p className="text-xs text-muted-foreground">
-                {tr.hours
-                  .replace("{start}", doualaTime(c.starts_at, locale))
-                  .replace("{end}", doualaTime(c.ends_at, locale))}
-                {" · "}
+                {frozen.length === 0 && (
+                  <>
+                    {tr.hours
+                      .replace("{start}", doualaTime(c.starts_at, locale))
+                      .replace("{end}", doualaTime(c.ends_at, locale))}
+                    {" · "}
+                  </>
+                )}
                 <span data-testid="replacement-closes">
                   {tr.closesAt.replace(
                     "{date}",
@@ -295,53 +367,72 @@ export function ReplacementCycleCandidate({
       </ul>
       <p className="text-xs text-muted-foreground">{tr.noSelectionPromise}</p>
 
-      <Dialog
-        open={!!target}
-        onOpenChange={(open) => {
-          if (!open && !busy) setTarget(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{tr.dialogTitle}</DialogTitle>
-            <DialogDescription>{tr.dialogBody}</DialogDescription>
-          </DialogHeader>
-          <label className="flex items-start gap-3 text-sm">
-            <Checkbox
-              checked={consent}
-              onCheckedChange={setConsent}
-              aria-label={tr.consent}
-              data-testid="replacement-consent"
-            />
-            <span>{tr.consent}</span>
-          </label>
-          {error && (
-            <p
-              className="text-sm text-destructive"
-              role="alert"
-              data-testid="replacement-error"
-            >
-              {error}
-            </p>
-          )}
-          <DialogFooter className="pb-[env(safe-area-inset-bottom)]">
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => setTarget(null)}
-            >
-              {tr.cancel}
-            </Button>
-            <Button
-              disabled={!consent || busy}
-              onClick={() => void confirm()}
-              data-testid="replacement-submit"
-            >
-              {tr.submit}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Portail vers <body> : la section est rendue dans un conteneur
+          « relative z-10 » (page de l'offre) qui piégeait le voile sous la
+          barre d'action fixe (z-30) et la navigation (z-40) ; à 375 px, la
+          case et le bouton de confirmation étaient masqués (AUDIT §60).
+          Créé seulement après un clic : aucun rendu serveur. */}
+      {target &&
+        createPortal(
+          <Dialog
+            open={!!target}
+            onOpenChange={(open) => {
+              if (!open && !busy) setTarget(null);
+            }}
+          >
+            <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>{tr.dialogTitle}</DialogTitle>
+                <DialogDescription>
+                  {targetDays.length > 0
+                    ? tr.remainingDialogBody
+                    : tr.dialogBody}
+                </DialogDescription>
+              </DialogHeader>
+              {targetDays.length > 0 && (
+                <RemainingDays
+                  days={targetDays}
+                  pay={target?.contract_pay ?? null}
+                />
+              )}
+              <label className="flex items-start gap-3 text-sm">
+                <Checkbox
+                  checked={consent}
+                  onCheckedChange={setConsent}
+                  aria-label={consentText}
+                  data-testid="replacement-consent"
+                />
+                <span>{consentText}</span>
+              </label>
+              {error && (
+                <p
+                  className="text-sm text-destructive"
+                  role="alert"
+                  data-testid="replacement-error"
+                >
+                  {error}
+                </p>
+              )}
+              <DialogFooter className="pb-[env(safe-area-inset-bottom)]">
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setTarget(null)}
+                >
+                  {tr.cancel}
+                </Button>
+                <Button
+                  disabled={!consent || busy}
+                  onClick={() => void confirm()}
+                  data-testid="replacement-submit"
+                >
+                  {tr.submit}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>,
+          document.body,
+        )}
     </motion.section>
   );
 }

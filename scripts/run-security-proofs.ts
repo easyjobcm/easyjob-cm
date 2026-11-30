@@ -59,6 +59,7 @@ const PROOFS = [
   "support-interventions",
   "replacement-cycles",
   "replacement-emails",
+  "replacement-started-period",
   "mission-interruptions",
   "reputation",
   "realtime",

@@ -2777,6 +2777,12 @@ export const en: TranslationKeys = {
     terms: "Recorded terms",
     termsNotice:
       "Terms frozen at selection. Later changes to the job offer do not affect them.",
+    // Lot 17d-4c (ANN-19): contract of a replacement on a period under way.
+    // [UV] 2026-11-27: "Replacement · N days" heading and commitment.
+    replacementTitle: "Replacement",
+    replacementCommitment: "The commitment covers all the days listed.",
+    replacementNotice:
+      "Replacement contract limited to the remaining days of a period already under way. Fixed amount: amount of the replaced candidate's source contract, prorated by the scheduled hours of these days over those of all the days in that contract, total rounded down to the franc.",
     job: "Mission",
     dates: "Dates",
     hours: "Hours",
@@ -3221,6 +3227,21 @@ export const en: TranslationKeys = {
         "A selected candidate withdrew: only the freed places and days below are open again. The job's hours and terms do not change.",
       period: "Whole period, from {date}",
       day: "Day of {date}",
+      // Lot 17d-4c (ANN-19): remaining days of a period already under way.
+      remaining: {
+        one: "{count} remaining day",
+        other: "{count} remaining days",
+      },
+      introRemaining:
+        "A selected candidate withdrew from a period already under way: only the days below are open again, at the hours of the replaced candidate's contract, for a new contract limited to these days at the fixed amount shown.",
+      remainingRange: "From {start} to {end}",
+      remainingPay: "Fixed amount of the replacement contract",
+      remainingPayBasis:
+        "Calculated as the amount of the replaced candidate's source contract, prorated by the scheduled hours of these days over those of all the days in that contract, total rounded down to the franc. The contract only covers these days.",
+      remainingDialogBody:
+        "Your previous application is unchanged. This confirmation only applies to this replacement. If the company selects you, a new contract is created for the days below only, at the fixed amount shown.",
+      remainingConsent:
+        "I confirm my interest in these days and agree to be selected for a contract limited to these days, at the fixed amount shown.",
       hours: "{start} – {end}",
       places: { one: "{count} open place", other: "{count} open places" },
       closesAt: "Confirmations until {date} (Douala time)",
@@ -3290,6 +3311,14 @@ export const en: TranslationKeys = {
         "A candidate withdrew: the freed place can be filled until 2 hours before the start, among the candidates who confirm their interest. You sign a new contract; other commitments do not change.",
       period: "Whole period, from {date}",
       day: "Day of {date}",
+      // Lot 17d-4c (ANN-19): remaining days of a period already under way.
+      remaining: {
+        one: "{count} remaining day",
+        other: "{count} remaining days",
+      },
+      remainingPay: "Fixed amount of the proposed contract",
+      remainingBasis:
+        "Calculated as the amount of the replaced candidate's source contract, prorated by the scheduled hours of these days over those of all the days in that contract, total rounded down to the franc. The withdrawn candidate's signed contract is not modified.",
       placesOpen: { one: "{count} open place", other: "{count} open places" },
       filledOf: "Filled in this replacement: {filled} of {released}",
       closesAt: "Selection possible until {date} (Douala time)",
@@ -4116,6 +4145,10 @@ export const en: TranslationKeys = {
     introNoCity: "A place has opened up on an offer you applied to: “{title}”.",
     days: "Day(s) concerned, Douala time:",
     moreDays: "and {count} more day(s)",
+    // [UV] 2026-11-27 (ANN-19): remaining days of a period under way; no
+    // amount in the email.
+    remainingOnly:
+      "This replacement only concerns the days shown. View the offer to see the proposed amount and confirm your interest.",
     closes: "Replacement recruitment closes on {date} (Douala time).",
     action:
       "If you are still interested, open the offer and confirm your interest in EasyJob. This link does not confirm anything on its own.",

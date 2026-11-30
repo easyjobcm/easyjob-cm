@@ -65,3 +65,22 @@ export function replacementState(value: string | null): ReplacementState {
     ? (value as ReplacementState)
     : "closed";
 }
+
+/**
+ * Lot 17d-4c (ANN-19) — journées figées d'un cycle « remaining_days »
+ * (`job_replacement_cycles.days`, `company_replacement_cycles.days`) :
+ * horaires du contrat initial. Une valeur illisible donne une liste vide.
+ */
+const replacementDaySchema = z.object({
+  date: z.string(),
+  start_time: z.string(),
+  end_time: z.string(),
+  starts_at: z.string(),
+  ends_at: z.string(),
+});
+export type ReplacementDay = z.infer<typeof replacementDaySchema>;
+
+export function replacementDays(value: unknown): ReplacementDay[] {
+  const parsed = z.array(replacementDaySchema).safeParse(value);
+  return parsed.success ? parsed.data : [];
+}

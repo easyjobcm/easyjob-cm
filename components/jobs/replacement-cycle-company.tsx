@@ -11,8 +11,12 @@ import { createClient } from "@/lib/supabase/client";
 import { useLiveRefresh } from "@/lib/realtime/provider";
 import { useDeadlineNow } from "@/lib/realtime/use-deadline-now";
 import { doualaDateTime } from "@/lib/utils/douala-time";
-import { formatDayDate } from "@/lib/jobs/schedule";
-import { replacementState } from "@/lib/validations/replacement";
+import { formatDayDate, formatDayHours } from "@/lib/jobs/schedule";
+import { MissionPay } from "@/components/jobs/mission-pay";
+import {
+  replacementDays,
+  replacementState,
+} from "@/lib/validations/replacement";
 import type { Database } from "@/lib/database.types";
 
 type Cycle =
@@ -24,6 +28,8 @@ type Cycle =
  * nombre de confirmations, avis retenus à l'ouverture. Aucune donnée de
  * candidat ici : les confirmations apparaissent dans la liste des
  * candidatures (« En attente »), sélectionnées par le parcours habituel.
+ * Lot 17d-4c (ANN-19) : cycle « journées restantes » — journées figées et
+ * montant fixe du contrat proposé.
  */
 export function ReplacementCycleCompany({ jobId }: { jobId: string }) {
   const { t, locale } = useI18n();
@@ -69,6 +75,8 @@ export function ReplacementCycleCompany({ jobId }: { jobId: string }) {
             dbState === "cancelled" || now < Date.parse(c.closes_at)
               ? dbState
               : "closed";
+          const frozen =
+            c.kind === "remaining_days" ? replacementDays(c.days) : [];
           return (
             <li
               key={c.cycle_id}
@@ -78,20 +86,48 @@ export function ReplacementCycleCompany({ jobId }: { jobId: string }) {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-medium">
-                  {c.day_date
-                    ? tr.day.replace(
-                        "{date}",
-                        formatDayDate(c.day_date, locale),
-                      )
-                    : tr.period.replace(
-                        "{date}",
-                        doualaDateTime(c.starts_at, locale),
-                      )}
+                  {frozen.length > 0
+                    ? plural(frozen.length, tr.remaining, locale)
+                    : c.day_date
+                      ? tr.day.replace(
+                          "{date}",
+                          formatDayDate(c.day_date, locale),
+                        )
+                      : tr.period.replace(
+                          "{date}",
+                          doualaDateTime(c.starts_at, locale),
+                        )}
                 </p>
                 <Badge variant={state === "open" ? "secondary" : "outline"}>
                   {tr.states[state]}
                 </Badge>
               </div>
+              {frozen.length > 0 && (
+                <div
+                  className="space-y-1"
+                  data-testid="replacement-company-remaining"
+                >
+                  <ul className="space-y-0.5 text-sm">
+                    {frozen.map((d) => (
+                      <li key={d.date}>
+                        {formatDayDate(d.date, locale)} ·{" "}
+                        {formatDayHours(d, t.schedule.nextDay)}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-muted-foreground">
+                    {tr.remainingPay}
+                  </p>
+                  <MissionPay
+                    amount={c.contract_pay}
+                    amountClassName="text-primary"
+                    testId="replacement-company-pay"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {tr.remainingBasis}
+                  </p>
+                </div>
+              )}
               {state === "open" && (
                 <p className="text-sm">
                   {plural(c.places_open, tr.placesOpen, locale).replace(
