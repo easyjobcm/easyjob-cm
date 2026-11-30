@@ -1226,7 +1226,30 @@ export const fr = {
       openLabelEmpty: "Notifications",
       action: "Voir",
       channelsNote:
-        "Les préférences par canal (push/SMS/email) ne sont pas encore configurables.",
+        "Les notifications push et SMS ne sont pas configurables. Seules les alertes de remplacement peuvent être reçues par e-mail, si vous les activez.",
+      // Lot 17d-4b (ANN-21) : activation explicite, désactivable.
+      replacementEmail: {
+        title: "Alertes de remplacement par e-mail",
+        description:
+          "Quand une place se libère sur une offre à laquelle vous avez postulé, EasyJob vous prévient dans l'application. Vous pouvez aussi recevoir cette alerte par e-mail.",
+        statusOn: "Activées",
+        statusOff: "Désactivées",
+        since: "Activées le {date}",
+        consent:
+          "J'accepte de recevoir par e-mail les alertes de remplacement des offres auxquelles j'ai postulé. Je peux les désactiver à tout moment.",
+        enable: "Activer",
+        disable: "Désactiver",
+        notActive:
+          "L'envoi de ces e-mails n'est pas encore en service. Votre choix est enregistré et ne s'appliquera qu'à son activation.",
+        noEmail:
+          "Ajoutez et confirmez une adresse e-mail à votre compte pour activer ces alertes.",
+        enabledToast: "Alertes par e-mail activées",
+        disabledToast: "Alertes par e-mail désactivées",
+        consentRequired: "Cochez la case pour activer les alertes.",
+        error: "Impossible d'enregistrer votre choix. Réessayez.",
+        inAppNote:
+          "Les alertes dans l'application ne changent pas. Un e-mail ne confirme jamais votre intérêt : vous le confirmez dans l'offre.",
+      },
     },
     darkMode: "Mode sombre",
     essential: {
@@ -2843,6 +2866,13 @@ export const fr = {
     terms: "Conditions enregistrées",
     termsNotice:
       "Conditions figées lors de la sélection. Une modification ultérieure de l'offre ne les change pas.",
+    // Lot 17d-4c (ANN-19) : contrat d'un remplaçant sur une période commencée.
+    // [UV] 2026-11-27 : en-tête « Remplacement · N journées » et engagement.
+    replacementTitle: "Remplacement",
+    replacementCommitment:
+      "L'engagement porte sur toutes les journées listées.",
+    replacementNotice:
+      "Contrat de remplacement limité aux journées restantes d'une période commencée. Montant fixe : montant du contrat source du candidat remplacé au prorata des heures prévues de ces journées sur celles de toutes les journées de ce contrat, total arrondi au franc inférieur.",
     job: "Mission",
     dates: "Dates",
     hours: "Horaires",
@@ -3298,6 +3328,21 @@ export const fr = {
         "Un candidat sélectionné s'est désisté : seules les places et journées libérées ci-dessous sont de nouveau ouvertes. Les horaires et les conditions de l'offre ne changent pas.",
       period: "Toute la période, à partir du {date}",
       day: "Journée du {date}",
+      // Lot 17d-4c (ANN-19) : journées restantes d'une période commencée.
+      remaining: {
+        one: "{count} journée restante",
+        other: "{count} journées restantes",
+      },
+      introRemaining:
+        "Un candidat sélectionné s'est désisté d'une période déjà commencée : seules les journées ci-dessous sont de nouveau ouvertes, aux horaires du contrat du candidat remplacé, pour un nouveau contrat limité à ces journées et au montant fixe indiqué.",
+      remainingRange: "Du {start} au {end}",
+      remainingPay: "Montant fixe du contrat de remplacement",
+      remainingPayBasis:
+        "Calculé ainsi : montant du contrat source du candidat remplacé au prorata des heures prévues de ces journées sur celles de toutes les journées de ce contrat, total arrondi au franc inférieur. Le contrat ne couvre que ces journées.",
+      remainingDialogBody:
+        "Votre ancienne candidature reste inchangée. Cette confirmation vaut uniquement pour ce remplacement. Si l'entreprise vous sélectionne, un nouveau contrat est créé pour les seules journées ci-dessous, au montant fixe indiqué.",
+      remainingConsent:
+        "Je confirme mon intérêt pour ces journées et j'accepte d'être sélectionné(e) pour un contrat limité à ces journées, au montant fixe indiqué.",
       hours: "{start} – {end}",
       places: {
         one: "{count} place ouverte",
@@ -3370,6 +3415,14 @@ export const fr = {
         "Un candidat s'est désisté : la place libérée peut être pourvue jusqu'à 2 h avant le début, parmi les candidats qui confirment leur intérêt. Vous signez un nouveau contrat ; les autres engagements ne changent pas.",
       period: "Toute la période, à partir du {date}",
       day: "Journée du {date}",
+      // Lot 17d-4c (ANN-19) : journées restantes d'une période commencée.
+      remaining: {
+        one: "{count} journée restante",
+        other: "{count} journées restantes",
+      },
+      remainingPay: "Montant fixe du contrat proposé",
+      remainingBasis:
+        "Calculé ainsi : montant du contrat source du candidat remplacé au prorata des heures prévues de ces journées sur celles de toutes les journées de ce contrat, total arrondi au franc inférieur. Le contrat signé du candidat désisté n'est pas modifié.",
       placesOpen: {
         one: "{count} place ouverte",
         other: "{count} places ouvertes",
@@ -4200,6 +4253,31 @@ export const fr = {
         "EasyBot est momentanément indisponible. Réessayez plus tard ou écrivez à support@easyjob.cm.",
       generic: "Une erreur est survenue. Réessayez.",
     },
+  },
+  // Lot 17d-4b (ANN-14, ANN-21) : alerte de remplacement par e-mail.
+  // Jamais de motif, de justificatif, de donnée privée ni de promesse.
+  replacementEmail: {
+    subject: "Une place s'est libérée : {title}",
+    heading: "Une place s'est libérée",
+    intro:
+      "Une place s'est libérée sur une offre à laquelle vous avez postulé : « {title} », à {city}.",
+    introNoCity:
+      "Une place s'est libérée sur une offre à laquelle vous avez postulé : « {title} ».",
+    days: "Journée(s) concernée(s), heure de Douala :",
+    moreDays: "et {count} autre(s) journée(s)",
+    // [UV] 2026-11-27 (ANN-19) : journées restantes d'une période commencée ;
+    // aucun montant dans l'e-mail.
+    remainingOnly:
+      "Ce remplacement concerne uniquement les journées indiquées. Consultez l'offre pour voir le montant proposé et confirmer votre intérêt.",
+    closes: "Le recrutement de remplacement ferme le {date} (heure de Douala).",
+    action:
+      "Si elle vous intéresse toujours, ouvrez l'offre et confirmez votre intérêt dans EasyJob. Ce lien ne confirme rien à lui seul.",
+    button: "Voir l'offre",
+    noGuarantee:
+      "L'entreprise choisit librement parmi les candidats qui confirment : cette alerte ne garantit pas une sélection. La place peut être pourvue ou le recrutement fermé avant votre visite.",
+    why: "Vous recevez cet e-mail parce que vous avez activé les alertes de remplacement par e-mail dans EasyJob.",
+    manage: "Désactiver ces e-mails : {url}",
+    manageLink: "Désactiver ces e-mails",
   },
 };
 

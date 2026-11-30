@@ -5159,6 +5159,67 @@ export type Database = {
           },
         ]
       }
+      replacement_cycle_days: {
+        Row: {
+          created_at: string
+          cycle_id: string
+          day_date: string
+          end_time: string
+          ends_at: string
+          job_day_id: string | null
+          planned_minutes: number
+          source_mission_day_id: string
+          start_time: string
+          starts_at: string
+        }
+        Insert: {
+          created_at?: string
+          cycle_id: string
+          day_date: string
+          end_time: string
+          ends_at: string
+          job_day_id?: string | null
+          planned_minutes: number
+          source_mission_day_id: string
+          start_time: string
+          starts_at: string
+        }
+        Update: {
+          created_at?: string
+          cycle_id?: string
+          day_date?: string
+          end_time?: string
+          ends_at?: string
+          job_day_id?: string | null
+          planned_minutes?: number
+          source_mission_day_id?: string
+          start_time?: string
+          starts_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "replacement_cycle_days_cycle_id_fkey"
+            columns: ["cycle_id"]
+            isOneToOne: false
+            referencedRelation: "replacement_cycles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycle_days_job_day_id_fkey"
+            columns: ["job_day_id"]
+            isOneToOne: false
+            referencedRelation: "job_days"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycle_days_source_mission_day_id_fkey"
+            columns: ["source_mission_day_id"]
+            isOneToOne: false
+            referencedRelation: "mission_days"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       replacement_cycle_events: {
         Row: {
           created_at: string
@@ -5195,18 +5256,21 @@ export type Database = {
         Row: {
           created_at: string
           cycle_id: string
+          email_intent: boolean
           kind: string
           user_id: string
         }
         Insert: {
           created_at?: string
           cycle_id: string
+          email_intent?: boolean
           kind: string
           user_id: string
         }
         Update: {
           created_at?: string
           cycle_id?: string
+          email_intent?: boolean
           kind?: string
           user_id?: string
         }
@@ -5284,7 +5348,7 @@ export type Database = {
           {
             foreignKeyName: "replacement_cycle_sources_mission_id_fkey"
             columns: ["mission_id"]
-            isOneToOne: true
+            isOneToOne: false
             referencedRelation: "missions"
             referencedColumns: ["id"]
           },
@@ -5296,13 +5360,25 @@ export type Database = {
           closes_at: string
           company_cancellation_id: string | null
           company_id: string
+          contract_pay: number | null
           id: string
           job_day_id: string | null
           job_id: string
+          kind: string
+          minutes_replaced: number | null
+          minutes_total: number | null
           opened_at: string
+          parent_cycle_id: string | null
+          pay_exact: number | null
+          pay_rounding: string | null
           places_cancelled: number
           places_filled: number
           places_released: number
+          source_application_id: string | null
+          source_cancellation_id: string | null
+          source_contract_id: string | null
+          source_mission_id: string | null
+          source_pay: number | null
           starts_at: string
         }
         Insert: {
@@ -5310,13 +5386,25 @@ export type Database = {
           closes_at: string
           company_cancellation_id?: string | null
           company_id: string
+          contract_pay?: number | null
           id?: string
           job_day_id?: string | null
           job_id: string
+          kind?: string
+          minutes_replaced?: number | null
+          minutes_total?: number | null
           opened_at?: string
+          parent_cycle_id?: string | null
+          pay_exact?: number | null
+          pay_rounding?: string | null
           places_cancelled?: number
           places_filled?: number
           places_released?: number
+          source_application_id?: string | null
+          source_cancellation_id?: string | null
+          source_contract_id?: string | null
+          source_mission_id?: string | null
+          source_pay?: number | null
           starts_at: string
         }
         Update: {
@@ -5324,13 +5412,25 @@ export type Database = {
           closes_at?: string
           company_cancellation_id?: string | null
           company_id?: string
+          contract_pay?: number | null
           id?: string
           job_day_id?: string | null
           job_id?: string
+          kind?: string
+          minutes_replaced?: number | null
+          minutes_total?: number | null
           opened_at?: string
+          parent_cycle_id?: string | null
+          pay_exact?: number | null
+          pay_rounding?: string | null
           places_cancelled?: number
           places_filled?: number
           places_released?: number
+          source_application_id?: string | null
+          source_cancellation_id?: string | null
+          source_contract_id?: string | null
+          source_mission_id?: string | null
+          source_pay?: number | null
           starts_at?: string
         }
         Relationships: [
@@ -5367,6 +5467,311 @@ export type Database = {
             columns: ["job_id"]
             isOneToOne: false
             referencedRelation: "jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_parent_cycle_id_fkey"
+            columns: ["parent_cycle_id"]
+            isOneToOne: false
+            referencedRelation: "replacement_cycles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_source_application_id_fkey"
+            columns: ["source_application_id"]
+            isOneToOne: false
+            referencedRelation: "job_applications"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_source_cancellation_id_fkey"
+            columns: ["source_cancellation_id"]
+            isOneToOne: false
+            referencedRelation: "candidate_cancellations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_source_contract_id_fkey"
+            columns: ["source_contract_id"]
+            isOneToOne: false
+            referencedRelation: "contracts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_cycles_source_mission_id_fkey"
+            columns: ["source_mission_id"]
+            isOneToOne: false
+            referencedRelation: "missions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      replacement_email_outbox: {
+        Row: {
+          accepted_at: string | null
+          attempts: number
+          complained_at: string | null
+          created_at: string
+          cycle_id: string
+          delivered_at: string | null
+          finalized_at: string | null
+          first_attempt_at: string | null
+          id: string
+          in_flight: boolean
+          kind: string
+          last_attempt_at: string | null
+          lease_token: string | null
+          lease_until: string | null
+          next_attempt_at: string
+          payload_digest: string | null
+          provider_event_at: string | null
+          provider_message_id: string | null
+          render: Json | null
+          status: string
+          status_code: string | null
+          uncertain_since: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          accepted_at?: string | null
+          attempts?: number
+          complained_at?: string | null
+          created_at?: string
+          cycle_id: string
+          delivered_at?: string | null
+          finalized_at?: string | null
+          first_attempt_at?: string | null
+          id?: string
+          in_flight?: boolean
+          kind?: string
+          last_attempt_at?: string | null
+          lease_token?: string | null
+          lease_until?: string | null
+          next_attempt_at?: string
+          payload_digest?: string | null
+          provider_event_at?: string | null
+          provider_message_id?: string | null
+          render?: Json | null
+          status?: string
+          status_code?: string | null
+          uncertain_since?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          accepted_at?: string | null
+          attempts?: number
+          complained_at?: string | null
+          created_at?: string
+          cycle_id?: string
+          delivered_at?: string | null
+          finalized_at?: string | null
+          first_attempt_at?: string | null
+          id?: string
+          in_flight?: boolean
+          kind?: string
+          last_attempt_at?: string | null
+          lease_token?: string | null
+          lease_until?: string | null
+          next_attempt_at?: string
+          payload_digest?: string | null
+          provider_event_at?: string | null
+          provider_message_id?: string | null
+          render?: Json | null
+          status?: string
+          status_code?: string | null
+          uncertain_since?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "replacement_email_outbox_cycle_id_fkey"
+            columns: ["cycle_id"]
+            isOneToOne: false
+            referencedRelation: "replacement_cycles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_email_outbox_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      replacement_email_preference_events: {
+        Row: {
+          consent_version: string | null
+          created_at: string
+          enabled: boolean
+          id: string
+          user_id: string
+        }
+        Insert: {
+          consent_version?: string | null
+          created_at?: string
+          enabled: boolean
+          id?: string
+          user_id: string
+        }
+        Update: {
+          consent_version?: string | null
+          created_at?: string
+          enabled?: boolean
+          id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "replacement_email_preference_events_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      replacement_email_preferences: {
+        Row: {
+          consent_version: string | null
+          disabled_at: string | null
+          enabled: boolean
+          enabled_at: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          consent_version?: string | null
+          disabled_at?: string | null
+          enabled?: boolean
+          enabled_at?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          consent_version?: string | null
+          disabled_at?: string | null
+          enabled?: boolean
+          enabled_at?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "replacement_email_preferences_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      replacement_email_provider_events: {
+        Row: {
+          effect: string
+          event_id: string
+          event_type: string
+          occurred_at: string
+          outbox_id: string | null
+          received_at: string
+        }
+        Insert: {
+          effect?: string
+          event_id: string
+          event_type: string
+          occurred_at: string
+          outbox_id?: string | null
+          received_at?: string
+        }
+        Update: {
+          effect?: string
+          event_id?: string
+          event_type?: string
+          occurred_at?: string
+          outbox_id?: string | null
+          received_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "replacement_email_provider_events_outbox_id_fkey"
+            columns: ["outbox_id"]
+            isOneToOne: false
+            referencedRelation: "replacement_email_outbox"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      replacement_open_refusals: {
+        Row: {
+          cancellation_id: string
+          company_id: string
+          created_at: string
+          detail: Json
+          job_id: string
+          mission_id: string
+          parent_cycle_id: string | null
+          reason: string
+          source_contract_id: string | null
+        }
+        Insert: {
+          cancellation_id: string
+          company_id: string
+          created_at?: string
+          detail: Json
+          job_id: string
+          mission_id: string
+          parent_cycle_id?: string | null
+          reason: string
+          source_contract_id?: string | null
+        }
+        Update: {
+          cancellation_id?: string
+          company_id?: string
+          created_at?: string
+          detail?: Json
+          job_id?: string
+          mission_id?: string
+          parent_cycle_id?: string | null
+          reason?: string
+          source_contract_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "replacement_open_refusals_cancellation_id_fkey"
+            columns: ["cancellation_id"]
+            isOneToOne: false
+            referencedRelation: "candidate_cancellations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_open_refusals_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_open_refusals_mission_id_fkey"
+            columns: ["mission_id"]
+            isOneToOne: false
+            referencedRelation: "missions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_open_refusals_parent_cycle_id_fkey"
+            columns: ["parent_cycle_id"]
+            isOneToOne: false
+            referencedRelation: "replacement_cycles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "replacement_open_refusals_source_contract_id_fkey"
+            columns: ["source_contract_id"]
+            isOneToOne: false
+            referencedRelation: "contracts"
             referencedColumns: ["id"]
           },
         ]
@@ -6889,9 +7294,12 @@ export type Database = {
           alerts_withheld: boolean
           closes_at: string
           confirmations: number
+          contract_pay: number
           cycle_id: string
           day_date: string
+          days: Json
           job_day_id: string
+          kind: string
           places_filled: number
           places_open: number
           places_released: number
@@ -7521,10 +7929,13 @@ export type Database = {
         Args: { p_job_id: string }
         Returns: {
           closes_at: string
+          contract_pay: number
           cycle_id: string
           day_date: string
+          days: Json
           ends_at: string
           job_day_id: string
+          kind: string
           my_application_id: string
           my_blocker: string
           my_status: Database["public"]["Enums"]["application_status"]
@@ -7716,6 +8127,15 @@ export type Database = {
           job_id: string
         }[]
       }
+      my_replacement_email_preference: {
+        Args: never
+        Returns: {
+          consent_version: string
+          email_confirmed: boolean
+          enabled: boolean
+          enabled_at: string
+        }[]
+      }
       my_reputation: { Args: never; Returns: Json }
       my_targeted_removals: { Args: { p_job_id: string }; Returns: Json }
       ordinary_dates_open: {
@@ -7790,6 +8210,11 @@ export type Database = {
         }
         Returns: number
       }
+      replacement_alerts_pending: {
+        Args: { p_cycle_id: string }
+        Returns: boolean
+      }
+      replacement_alerts_resume: { Args: never; Returns: number }
       replacement_candidate_blocker: {
         Args: {
           p_candidate_id: string
@@ -7797,7 +8222,26 @@ export type Database = {
         }
         Returns: string
       }
+      replacement_company_can_alert: {
+        Args: { p_company_id: string }
+        Returns: boolean
+      }
       replacement_cycle_alert: { Args: { p_cycle_id: string }; Returns: number }
+      replacement_cycle_days_json: {
+        Args: { p_cycle_id: string }
+        Returns: Json
+      }
+      replacement_cycle_lineage: {
+        Args: { p_cycle_id: string }
+        Returns: {
+          cycle_id: string
+          depth: number
+        }[]
+      }
+      replacement_cycle_on_started_withdrawal: {
+        Args: { p_cancellation_id: string; p_mission_id: string }
+        Returns: string
+      }
       replacement_cycle_on_withdrawal: {
         Args: { p_cancellation_id: string; p_mission_id: string }
         Returns: string
@@ -7824,6 +8268,80 @@ export type Database = {
       replacement_cycles_on_company_cancellation: {
         Args: { p_cancellation_id: string }
         Returns: number
+      }
+      replacement_day_occupancy: {
+        Args: { p_date: string; p_job_id: string }
+        Returns: number
+      }
+      replacement_email_address: {
+        Args: { p_user_id: string }
+        Returns: string
+      }
+      replacement_email_backoff: {
+        Args: { p_attempts: number }
+        Returns: string
+      }
+      replacement_email_blocker: {
+        Args: {
+          p_outbox: Database["public"]["Tables"]["replacement_email_outbox"]["Row"]
+        }
+        Returns: string
+      }
+      replacement_email_claim: {
+        Args: { p_lease_seconds?: number; p_limit?: number }
+        Returns: {
+          attempt: number
+          idempotency_key: string
+          lease_token: string
+          outbox_id: string
+          render: Json
+          to_email: string
+        }[]
+      }
+      replacement_email_consent_version: { Args: never; Returns: string }
+      replacement_email_finalize: {
+        Args: { p_code: string; p_outbox_id: string; p_status: string }
+        Returns: undefined
+      }
+      replacement_email_presend: {
+        Args: {
+          p_lease_token: string
+          p_outbox_id: string
+          p_payload_digest: string
+        }
+        Returns: string
+      }
+      replacement_email_provider_event: {
+        Args: {
+          p_event_id: string
+          p_occurred_at: string
+          p_outbox_id?: string
+          p_provider_id?: string
+          p_type: string
+        }
+        Returns: string
+      }
+      replacement_email_record: {
+        Args: {
+          p_code?: string
+          p_lease_token: string
+          p_outbox_id: string
+          p_outcome: string
+          p_provider_id?: string
+          p_retry_after_seconds?: number
+        }
+        Returns: string
+      }
+      replacement_email_render: {
+        Args: {
+          p_outbox: Database["public"]["Tables"]["replacement_email_outbox"]["Row"]
+        }
+        Returns: Json
+      }
+      replacement_email_sweep: { Args: never; Returns: Json }
+      replacement_email_wanted: {
+        Args: { p_user_id: string }
+        Returns: boolean
       }
       replacement_open: {
         Args: { j: Database["public"]["Tables"]["jobs"]["Row"] }
@@ -8040,6 +8558,14 @@ export type Database = {
       selection_prepare: {
         Args: { p_application_id: string; p_uid: string }
         Returns: Json
+      }
+      set_replacement_email_alerts: {
+        Args: { p_consent_version: string; p_enabled: boolean }
+        Returns: {
+          changed: boolean
+          enabled: boolean
+          enabled_at: string
+        }[]
       }
       sign_and_select: {
         Args: { p_application_id: string; p_terms_hash: string }

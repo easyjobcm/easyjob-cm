@@ -3929,6 +3929,8 @@ Cadrage documentaire : aucun code, aucune migration, aucune preuve exécutée. C
 | Suivi des erreurs | `notifications.sent_email`, `sent_push` et `sent_sms` sont des colonnes de la base d'origine, à `false` par défaut, jamais écrites (vestige). Les erreurs serveur passent par `logServerError` (journaux Vercel). Aucun outil de capture n'est installé (PLAN, « Observabilité ») |
 | Autres canaux | SMS Twilio pour l'Auth uniquement ; aucune notification push |
 
+> **Mise à jour du 2026-11-26** (§53) : cadrage détaillé de 17d-4b (fournisseurs, coûts, file, états, règles d'envoi, ANN-22). La proposition ci-dessous y est précisée : cinq états au lieu de trois, revérification avant l'envoi, écriture de la file sans effet sur le désistement en cas d'échec.
+
 **Conséquence.** Le volet e-mail d'ANN-14 ne peut pas être livré tant qu'un fournisseur n'a pas été choisi et mis en service (`ANN-21`). La partie technique relève de choix ordinaires et ne demande pas d'arbitrage. Proposition :
 - une file `email_outbox`, écrite dans la transaction qui ouvre le cycle, avec une clé unique cycle × destinataire × type ;
 - un envoi par un traitement serveur (route protégée par un secret ou tâche planifiée), avec la clé d'idempotence du fournisseur ;
@@ -4145,3 +4147,574 @@ Seuls ces points sont des **décisions produit**. Les tables, index, verrous, la
 | Suite complète | non relancée : SQL inchangé depuis la suite du §51 (43/43) ; seule la preuve ciblée a changé |
 
 **Limite.** Un cycle fermé par l'annulation de sa date compte encore comme recrutement ouvert jusqu'à sa fermeture prévue (H−2). L'unité est donc différée, jamais anticipée. Le traitement des annulations relève de 17d-5.
+
+## 53. Cadrage — Lot 17d-4b : e-mails du recrutement de remplacement (2026-11-26)
+
+> **Correction du 2026-11-26** (§55) : le SMTP de Supabase Auth en production passe déjà par Resend (`smtp.resend.com`, expéditeur `noreply@easyjobcm.com`, information de l'utilisateur). La ligne « E-mails Supabase Auth » ci-dessous reste exacte pour le dépôt seulement ; le compte Resend existe, ses réglages restent à vérifier.
+>
+> **Mise à jour du 2026-11-26** (§54) : propositions tranchées le même jour (`ANN-21`, `ANN-22`, `[UV]`) ; domaine retenu `easyjobcm.com` (et non `easyjob.cm`), adresse de réponse à fournir, préférence sur activation explicite, aucun e-mail à l'entreprise, aucune souscription. Constat Git rectifié : 17d-4a a été poussé sans PR (références `refs/pull/*` vérifiées).
+
+Cadrage documentaire : aucun code, aucune migration, aucun commit, push, déploiement, build ni preuve. Aucun DNS modifié, aucun compte ouvert chez un fournisseur, aucun e-mail envoyé. Décisions appliquées : `ANN-14` (e-mail aux destinataires définis, validé `[UV]` le 2026-11-20 ; livraison progressive confirmée le 2026-11-25), `ANN-20`, `DON-04`, `DON-06`. Propositions **à décider** : `ANN-21` (complétée ci-dessous), `ANN-22` (volet e-mail). Question liée, non tranchée : `DON-05` (conformité, sous-traitant hors du Cameroun).
+
+**Point de départ (constat Git du 2026-11-26).** 17d-4a est intégré à `origin/main-dev` : `81b533b`, enfant direct de `db74aa2`, sans commit de fusion. Aucune PR n'apparaît dans l'historique ; `gh` est absent du poste, elle n'a donc pas pu être vérifiée (le flux prévu par `AGENTS.md` est une PR vers `main-dev`). `origin/main` = `e536ee1` (v0.1.10), sans les lots 11 à 17d-4a. La branche locale `feat/lot-17d-4a-replacement-recruitment` suit `origin/main-dev` (il n'existe pas de branche distante du même nom) et lui est identique ; arbre propre au départ. Le stash `stash@{0}` (sauvegarde automatique de lint-staged, identité admin) est conservé, non appliqué. Les mentions « non commitée » de 17d-4a dans le plan et le registre sont périmées : corrigées.
+
+### Inventaire (complète le §48)
+
+| Élément | Constat |
+|---|---|
+| Fournisseur d'envoi applicatif | **Aucun** : ni SDK dans `package.json`, ni route, ni fonction Edge (`supabase/functions` absent), ni `pg_net`. Les mentions « email » du code (`lib/actions/auth.ts`, pages `app/auth/*`, `lib/validations/auth.ts`) concernent les formulaires et OTP de Supabase Auth |
+| E-mails Supabase Auth | 12 gabarits `supabase/templates/*.html` (confirmation, OTP, récupération, changement d'adresse, MFA…) ; en local, `[local_smtp]` (capture) ; `[auth.email.smtp]` commenté ; `[auth.rate_limit] email_sent = 30` par heure (local). **SMTP de production non décrit dans le dépôt**, à inventorier dans le tableau de bord (`docs/deployment/production.md` §6) |
+| Variables d'environnement (noms seulement) | `.env.example` : aucune variable d'e-mail (Supabase, Google, Twilio pour l'Auth, passerelle IA). `.env.local` : aucune variable d'e-mail ; une variable `MTN_MOMO_*` y figure, lue par aucun code livré (paiement hors MVP) |
+| Planification | pg_cron `reputation-expiry-sweep` (15 min). `vercel.json` ne déclare aucune tâche planifiée ; le plan Vercel (fréquence de cron permise) n'est pas connu du dépôt |
+| Données du destinataire | `public.users.email` et `public.users.locale` (langue déjà utilisée par `incident_notify`) |
+| Avis à dédoublonner | `replacement_cycle_notices` (cycle, utilisateur, `kind` ∈ `candidate_alert`, `company_opened`), écrite par `replacement_cycle_alert` dans la transaction d'ouverture. L'état du cycle est **calculé** (`replacement_cycle_state` : `open`, `filled`, `closed`, `cancelled`, `job_closed`, `unavailable`), pas stocké ; un seul cycle par portée (`replacement_cycles_scope_key`) |
+| Adresse de contact citée | `support@easyjob.cm` (lien `mailto:` de l'application). La propriété de `easyjob.cm`, sa zone DNS et l'existence de cette boîte ne sont pas vérifiables depuis le dépôt |
+| Autre projet (« Stock Master ») | Absent du dépôt. Aucune clé, aucun domaine ni aucun compte n'en est supposé réutilisable : compte, domaine vérifié et clés propres à EasyJob |
+
+**Deux familles d'e-mails, à ne pas confondre.** (1) **Auth** : envoyés par Supabase (SMTP du projet), déclenchés par l'utilisateur, hors de ce lot. (2) **Remplacement** (17d-4b) : envoyés par EasyJob via l'API d'un fournisseur, déclenchés par un cycle, suivis par une file. Brancher plus tard le SMTP d'Auth sur le même fournisseur est possible, sur un sous-domaine distinct, mais hors de 17d-4b.
+
+### Fournisseurs (documentations et tarifs officiels lus le 2026-11-26, USD, hors taxes)
+
+| Critère | Resend | Postmark |
+|---|---|---|
+| Offres transactionnelles | Free 0 $ : 3 000/mois, **100/jour**, 3 domaines, 1 webhook. Pro 20 $ : 50 000/mois (35 $ : 100 000), dépassement 0,90 $/1 000 si activé | Free 0 $ : **100/mois**, sans dépassement. Basic 15 $ : 10 000/mois, puis 1,80 $/1 000 ; Pro 16,50 $ (1,30 $/1 000) ; Platform 18 $ (1,20 $/1 000). Aucun palier entre 100 et 10 000 |
+| Ouverture du compte | Immédiate | Revue manuelle (< 24 h ouvrées) ; avant, envoi limité aux domaines vérifiés et à l'adresse puits |
+| Idempotence | En-tête `Idempotency-Key` (1–256 caractères), conservé **24 h** : même clé et même contenu → même réponse, sans second envoi ; contenu différent → 409 `invalid_idempotent_request` ; requête d'origine en cours → 409 `concurrent_idempotent_requests` | **Aucune** clé d'idempotence documentée (`MessageID` renvoyé). Une réponse perdue ne peut pas être reprise sans risque de doublon |
+| Suivi | Webhooks signés (Svix) : `email.sent`, `delivered`, `delivery_delayed`, `bounced`, `complained`, `failed`, `suppressed`… ; reprises sur environ 27 h | Webhooks Delivery, Bounce, Spam complaint… ; authentification HTTP Basic seulement (pas de signature HMAC) ; reprises sur environ 51 min |
+| Liste de suppression | Oui (rebond définitif, plainte, manuel) | Oui, par flux |
+| Débit | 10 requêtes/s par équipe (relevable) ; lot de 100 | Lot de 500 |
+| Conservation chez le fournisseur | 30 jours (contenu et journaux) | 45 jours par défaut ; 7 à 365 jours en option payante |
+| Données | Stockées aux États-Unis ; région d'envoi au choix (dont `eu-west-1`) ; DPA présigné, SCC | États-Unis ; DPA intégré aux conditions, SCC |
+| Essais sans livraison réelle | Adresses `delivered@`, `bounced@`, `complained@`, `suppressed@resend.dev` | Serveur « Sandbox » (rien n'est livré ; décompté du volume) ; adresse puits `test@blackhole.postmarkapp.com` |
+
+Sources : `resend.com/pricing`, `resend.com/docs` (idempotency-keys, webhooks/event-types, retries-and-replays, rate-limit, domains, regions, email-suppressions, testing), `resend.com/security/gdpr` ; `postmarkapp.com/pricing`, `/developer/api/email-api`, `/developer/webhooks/webhooks-overview`, `/developer/user-guide/sandbox-mode`, `/message-streams`, `/support/article/1084-…`, `/eu-privacy`. Les pages de conservation dédiées des deux fournisseurs renvoyaient une erreur 404 : les durées viennent des pages tarifs et RGPD. Postmark se contredit sur la conservation personnalisée en Basic (à lui faire confirmer). Tarifs susceptibles d'évoluer : à relire à la souscription.
+
+**Recommandation technique : Resend, offre Pro.** Raisons : la clé d'idempotence native couvre la réponse perdue (Postmark ne l'offre pas) ; webhooks signés ; adresses d'essai qui simulent livraison, rebond et plainte ; pas de revue préalable du compte. Réserve : l'offre gratuite (100/jour) peut être dépassée par une seule journée chargée (5 cycles × 25 destinataires) ; elle ne convient qu'aux essais. Postmark reste une alternative crédible, si l'on accepte un risque résiduel de doublon après une réponse perdue.
+
+### Coût estimatif (hypothèses explicites)
+
+Hypothèses : un e-mail par destinataire et par cycle, entreprise comprise (si elle est retenue, question 4) ; aucune relance d'un message déjà accepté ; e-mails d'Auth **non** comptés (SMTP de Supabase). Hors taxes et frais de change.
+
+| Scénario | Cycles / mois | Destinataires / cycle | E-mails / mois | Pic / jour | Resend | Postmark |
+|---|---|---|---|---|---|---|
+| Lancement | 20 | 25 | ~520 | ~130 | Free insuffisant au pic (100/jour) → **Pro 20 $** | Basic **15 $** |
+| Croissance | 200 | 40 | ~8 200 | ~800 | **Pro 20 $** | Basic **15 $** |
+| Volume élevé | 1 000 | 50 | ~51 000 | ~3 000 | Pro 20 $ + ~1 000 × 0,90 $ ≈ **21 $** (ou palier 100 000 à 35 $) | Basic ≈ **89 $** ; Pro ≈ **70 $** |
+
+Ordre de grandeur, au taux **supposé** de 600 XAF pour 1 USD (à vérifier) : 20 $ ≈ 12 000 XAF par mois. Non retenu : IP dédiée (Resend 30 $/mois en Scale ; Postmark à partir de 50 $ et 300 000/mois), inutile à ces volumes.
+
+### Domaine, expéditeur, réponse (proposition, aucun DNS modifié)
+
+- **Sous-domaine d'envoi** dédié : `notifications.easyjob.cm` (recommandation de Resend ; isole la réputation du domaine principal et d'une messagerie existante). Enregistrements à créer par le titulaire du DNS : DKIM et SPF/retour fournis par le fournisseur, puis DMARC sur `_dmarc.easyjob.cm` en `p=none` avec rapports ; durcissement (`quarantine`, puis `reject`) seulement quand tous les flux passent.
+- **Expéditeur** : `EasyJob CM <alertes@notifications.easyjob.cm>`, adresse non relevée.
+- **Réponse** (`Reply-To`) : `support@easyjob.cm`, si cette boîte existe et est relevée ; sinon une boîte à créer. Jamais l'adresse personnelle d'un administrateur.
+- Préalable : confirmer que `easyjob.cm` appartient à l'entreprise et qui administre sa zone DNS.
+
+### File durable (choix techniques, sans arbitrage)
+
+- **Table `email_outbox`**, fermée aux sessions et aux écritures de la clé service (modèle 17d-3, 17d-4a) : `id` (sert de clé d'idempotence), `kind`, `cycle_id`, `user_id`, état, `attempts`, `next_attempt_at`, `lease_until`, `first_attempt_at`, `provider_message_id`, `last_code` (code court, jamais un message brut), `cancel_reason`, horodatages d'état. Clé unique (`kind`, `cycle_id`, `user_id`), alignée sur `replacement_cycle_notices`. **Ni adresse, ni objet, ni corps** stockés : ils sont produits à l'envoi à partir de `user_id` et de `users.locale`.
+- **Écriture** dans `replacement_cycle_alert`, au même endroit que l'avis dans l'application, dans un bloc protégé (`begin … exception`) : un échec d'écriture de la file est tracé (`replacement_cycle_events`, sans donnée personnelle) et **n'annule ni le désistement, ni le cycle, ni l'avis dans l'application**. Une place ajoutée ensuite suit la règle de l'avis (seuls les éligibles pas encore prévenus).
+- **Envoi** par un traitement serveur (route interne protégée par un secret, clé service justifiée) : (1) un réveil juste après le désistement (`after()` de Next.js dans la route de désistement), pour un envoi en général dans la minute ; (2) un balayage périodique (pg_cron + `pg_net`, ou cron Vercel si le plan le permet) pour les reprises. Revendication par une RPC (`for update skip locked`, bail de 2 min) ; résultat enregistré par une autre RPC. Aucune émission depuis le client.
+- **Reprises** : 429, 5xx, délai dépassé, erreur réseau, 409 `concurrent_idempotent_requests` → nouvelle tentative à délai croissant (1, 5, 15, 30, 60 min, puis toutes les heures), bornée par la fermeture du cycle **et** par 23 h après la première tentative (fenêtre d'idempotence de 24 h). Erreurs définitives (400, 403, 422, adresse supprimée) → `échec`.
+- **Réponse perdue** : la ligne reste « en attente » sous bail ; la reprise renvoie la **même** clé (`id`) et le même contenu (rendu déterministe à partir de valeurs figées à la première tentative) ; le fournisseur renvoie la réponse d'origine sans second envoi. Au-delà de 23 h, la ligne passe en `échec` (« issue inconnue ») au lieu d'être renvoyée sans protection. Un webhook `email.sent` ou `email.delivered` rapproché de la ligne (étiquette portant `id`) corrige l'état si l'envoi avait réussi.
+- **Webhooks** : route dédiée, signature Svix vérifiée sur le corps brut, traitement idempotent par identifiant d'événement ; seuls des codes et identifiants sont journalisés (DON-06).
+- **Suivi par l'administration** : par cycle, nombre de messages par état, sans adresse ni contenu ; `requireAdminPage()`, grade actif.
+
+**États proposés**
+
+| État | Sens | Final |
+|---|---|---|
+| en attente (`pending`) | écrit, pas encore accepté (tentative en cours ou à reprendre) | non |
+| accepté par le fournisseur (`accepted`) | l'API a répondu avec un identifiant ; **ne prouve pas la remise** | non |
+| livré (`delivered`) | le serveur du destinataire a accepté le message (webhook) ; ne prouve ni la lecture ni l'arrivée hors des indésirables | oui |
+| échec (`failed`) | erreur définitive, rebond, plainte, suppression, ou issue inconnue après la fenêtre | oui |
+| annulé avant envoi (`cancelled`) | jamais transmis : cycle non ouvert, plus de place, date annulée, destinataire inéligible, préférence, adresse absente | oui |
+
+Un message `accepted` sans webhook reste `accepted` : l'état n'est jamais promu sans preuve. `delivery_delayed` ne change pas l'état.
+
+**Limites à assumer.** Ni livraison immédiate ni livraison certaine : l'envoi suit le désistement de quelques secondes à quelques minutes (davantage en cas de panne), et un message peut finir dans les indésirables ou ne jamais arriver. « Exactement une fois » n'est pas garanti : EasyJob vise **au plus un envoi accepté par ligne** (clé unique, idempotence de 24 h) ; un doublon reste possible en cas de défaillance du fournisseur lui-même. L'avis dans l'application fait foi.
+
+### Règles d'envoi proposées (`ANN-21`, à décider)
+
+1. **Destinataires** : exactement ceux d'ANN-14, au moment où l'avis dans l'application est émis (candidature en attente ou refusée, encore éligible et disponible, marge de 3 h). Jamais : candidature retirée, candidat à l'origine du désistement (ANN-20), candidat déjà sélectionné sur les journées concernées, candidat ayant déjà confirmé son intérêt dans ce cycle. L'e-mail n'ajoute aucun destinataire que l'application n'a pas prévenu.
+2. **Revérification juste avant l'envoi**, dans la RPC de revendication : `replacement_cycle_state` = `open` ; au moins une place ouverte (`replacement_cycle_remaining`) ; date ni annulée ni commencée, offre active ; destinataire toujours éligible (`replacement_candidate_blocker`, conflits), compte actif, ni confirmé ni retiré dans le cycle ; adresse présente et confirmée ; préférence active (question 3). Sinon `annulé avant envoi`, avec un code (`cycle_closed`, `cycle_filled`, `date_cancelled`, `company_unavailable`, `recipient_ineligible`, `opted_out`, `no_email`).
+3. **Aucun envoi après la fermeture du cycle** (H−2, pourvu, date annulée, offre clôturée) : le balayage annule les lignes restantes, et la revendication les refuse de toute façon.
+4. **Indépendance** : un échec d'e-mail n'annule pas le désistement et ne bloque ni le cycle, ni la confirmation, ni la sélection, ni l'avis dans l'application ; il n'est jamais présenté au candidat comme une erreur.
+5. **Lien** : le bouton ouvre `/jobs/[id]` (connexion par `loginHref` si besoin) ; il ne confirme jamais l'intérêt, qui reste l'action explicite avec la case dans l'application. Aucun jeton d'action dans le lien ; suivi des ouvertures et des clics désactivé chez le fournisseur.
+6. **Contenu** (FR ou EN selon `users.locale`, français par défaut) : titre public de l'offre, ville, journée(s), heure de fermeture (Africa/Douala), lien. **Jamais** : motif du désistement, identité du candidat désisté, justificatif, coordonnées, plan, montant, promesse de sélection.
+
+Ébauches à relire (clés dans `lib/i18n/fr.ts` et `en.ts` ou gabarits dédiés ; contrôle par `tests/user-facing-claims.test.ts`) :
+
+- *FR, objet* : « Une place s'est libérée : {offre} ». *Corps* : « Une place s'est libérée sur une offre à laquelle vous avez postulé : {offre}, {ville}, {journées}. Le recrutement de remplacement ferme le {date} à {heure}. Si vous êtes toujours intéressé, ouvrez l'offre et confirmez votre intérêt dans EasyJob. L'entreprise choisit librement ; cette alerte ne garantit pas une sélection. » Pied : raison de l'envoi et lien vers la préférence.
+- *EN, subject* : “A spot has opened up: {offer}”. *Body* : “A spot has opened up on an offer you applied to: {offer}, {city}, {days}. Replacement recruitment closes on {date} at {time}. If you are still interested, open the offer and confirm your interest in EasyJob. The company chooses freely; this alert does not guarantee selection.”
+- *Entreprise* (si retenue, question 4) : « Un désistement a libéré {n} place(s) sur {offre}. Vous pouvez sélectionner un remplaçant jusqu'au {date} à {heure}. » Sans nom du candidat désisté.
+
+### `ANN-22` et les e-mails (à décider)
+
+Comportement provisoire en base (17d-4a) : dossier non valide à l'ouverture → aucun avis (`alerts_withheld`), rien après revalidation ; compte seulement suspendu → avis envoyés. Options pour l'e-mail :
+
+- **A (proposée)** : l'e-mail suit exactement l'avis dans l'application ; aucun e-mail quand l'avis est retenu. Si le dossier devient non valide **après** l'ouverture et avant l'envoi, la revérification (`unavailable`) annule le message (`company_unavailable`), sans renvoi après revalidation.
+- **B** : à la revalidation du dossier avant H−2, envoyer avis et e-mail aux destinataires encore éligibles, une seule fois.
+- **Suspension** : envoyer comme aujourd'hui (la suspension ne bloque que la sélection), ou retenir.
+
+Exemple : désistement le 10 à 9 h, cycle jusqu'au 12 à 6 h ; le dossier expire le 10 à 9 h 30, avant l'envoi des e-mails ; il est revalidé le 11 à 10 h. Option A : avis dans l'application à 9 h, e-mails annulés à 9 h 30, rien le 11. Option B : e-mails annulés à 9 h 30, puis e-mails (et avis à ceux qui ne l'avaient pas reçu) le 11 à 10 h. Aucune option n'est retenue ici ; aucune autre règle de suspension ou de dossier n'est modifiée.
+
+### Validation future
+
+1. **Sans envoi réel** (CI et pile `easyjob-proof`) : transport factice par défaut hors production, refus de tout transport réel hors environnement autorisé ; Vitest (rendu FR/EN sans donnée interdite, codes traduits, aucun lien d'action) ; preuve `replacement-email-outbox` : écriture dans la transaction, dédoublonnage aux relances et désistements simultanés, échec d'écriture sans effet sur le désistement, revérification (fermé, pourvu, date annulée, inéligible, confirmé, préférence, ANN-22), aucun envoi après H−2, réponse perdue simulée (même clé, aucun second envoi), reprises bornées, webhooks (signature invalide refusée, rejeu idempotent), aucun e-mail ni contenu dans les journaux, droits (aucune lecture par une session) ; contrôles négatifs comme en 17d-4a ; suite RLS complète.
+2. **Essai limité**, après décision : compte ouvert par le titulaire, domaine vérifié, liste d'autorisation imposée par l'environnement d'essai ; destinataires : adresses de test du fournisseur et adresses internes **explicitement autorisées par écrit** par l'utilisateur. Contrôles : SPF, DKIM, DMARC, réception Gmail et Yahoo, affichage mobile, webhooks. **Aucun envoi à un candidat réel** avant une décision de mise en service.
+
+### Arbitrages à présenter
+
+1. **Fournisseur, titulaire, budget** : Resend Pro (20 $/mois) proposé ; titulaire (compte de l'entreprise plutôt qu'une personne seule), moyen de paiement en USD, plafond mensuel.
+2. **Domaine, expéditeur, réponse** : `notifications.easyjob.cm`, `alertes@…`, `Reply-To: support@easyjob.cm` ; administrateur du DNS.
+3. **Préférence** : alertes de remplacement par e-mail activées par défaut avec désactivation en un clic (lien et en-tête `List-Unsubscribe`), ou activation explicite. L'avis dans l'application n'est pas concerné.
+4. **Destinataire entreprise** : ANN-14 désigne des candidats ; l'e-mail à l'entreprise à l'ouverture n'est pas décidé (l'avis dans l'application existe).
+5. **Conservation** : file EasyJob (proposition : 90 jours, puis réduction à des compteurs par cycle) ; fournisseur : 30 jours (Resend).
+6. **`ANN-22`** : options A ou B, et cas de la suspension.
+
+**Aucun montant facturé aux utilisateurs, délai de livraison, garantie, sanction ni avantage n'est fixé par ce cadrage.**
+
+## 54. Suivi — Lot 17d-4b : e-mails du recrutement de remplacement (2026-11-26)
+
+> **Revue du 2026-11-26** (§56) : quatre défauts corrigés (contenu d'une reprise non figé, contrôle de fermeture trop tôt, recréation d'un envoi purgé, événements sans correspondance réelle) ; « aucun envoi après la fermeture » est remplacé par « aucune nouvelle tentative après la fermeture » (course résiduelle documentée). La preuve compte 54 cas.
+
+> **Correction du 2026-11-26** (§55) : « aucun compte souscrit » est inexact. Le compte Resend du SMTP de Supabase Auth existe et sera réutilisé avec une clé dédiée ; expéditeur `noreply@easyjobcm.com` ; adresse de réponse non configurée tant que `support@easyjobcm.com` n'est pas créée et testée. L'envoi réel reste désactivé.
+
+**Décisions** (`docs/product/DECISIONS.md`) : `ANN-21` et `ANN-22`, `[UV]` du 2026-11-26 (réponse « oui » à la proposition du §53 et décisions explicites de la consigne de mise en œuvre, enregistrées ensemble comme source) ; `ANN-14` (destinataires), `ANN-20`, `DON-04`, `DON-06`. **Intégration testée localement avec un fournisseur simulé ; envoi réel non activé** : aucun compte souscrit, aucun DNS modifié, aucun envoi, aucun commit, push ni déploiement.
+
+**Point de départ (constat Git du 2026-11-26), rectifié.** 17d-4a est intégré à `origin/main-dev` (`81b533b`, enfant direct de `db74aa2`). Le §53 notait l'absence de commit de fusion et une PR « non vérifiable ». Ce constat seul ne prouvait rien : les références `refs/pull/*` du dépôt distant (lues par `git ls-remote`) s'arrêtent à #61 (tête `9c3dc01`, 17d-3) et aucune ne pointe sur `81b533b`. 17d-4a a donc été **poussé directement sur `main-dev`, sans PR**, contrairement au flux de `AGENTS.md`. Branche `feat/lot-17d-4b-replacement-emails` créée depuis `origin/main-dev` (`81b533b`), sans suivi de branche distante, en emportant les trois documents non commités du cadrage (copie de sauvegarde hors dépôt) ; stash `stash@{0}` conservé, non appliqué.
+
+### Livré
+
+| Volet | Comportement |
+|---|---|
+| Préférence | `replacement_email_preferences` et historique `replacement_email_preference_events` (fermés) ; `set_replacement_email_alerts` : rôle candidat, activation seulement avec le texte accepté (`replacement-email-v1`) et une adresse de connexion confirmée (`email_missing`), désactivation libre, historisée ; au retrait, les messages pas encore transmis sont annulés (`opted_out`). Route `GET/PUT /api/me/replacement-email-alerts` (Zod). Carte sur `/profile/notifications` (candidats seulement), case à cocher puis bouton, FR/EN, 375 px, framer-motion avec `useReducedMotion` ; tant que l'envoi réel n'est pas vérifié, la carte dit qu'il n'est pas en service |
+| Destinataires | Seuls les candidats qui reçoivent l'avis d'`ANN-14` dans l'application **et** ont activé la préférence au moment de l'avis (aucun consentement rétroactif). Jamais l'entreprise (avis dans l'application conservé), ni le candidat désisté, ni une candidature retirée |
+| Intention durable | `replacement_cycle_notices.email_intent`, posée avec l'avis dans la transaction du désistement. La file `replacement_email_outbox` (clé unique cycle × candidat × nature) en dérive dans un bloc protégé |
+| Panne de mise en file | L'échec n'annule que ce bloc : désistement, cycle et avis restent enregistrés ; l'événement `email_enqueue_failed` est tracé ; `replacement_email_sweep` (pg_cron, chaque minute) recrée la ligne d'après l'intention (`email_enqueue_recovered`) tant que le cycle n'est pas fermé. Une lecture de préférence en échec pose l'intention par défaut ; la préférence est revérifiée avant l'envoi. Aucune intention n'est perdue sans trace |
+| Revérification avant l'envoi | `replacement_email_claim` (clé service, `for update skip locked`, bail de 2 min) : cycle `open`, places restantes, date ni annulée ni commencée, offre active, entreprise autorisée, destinataire encore candidat d'`ANN-14` et éligible (`replacement_candidate_blocker`), intérêt non encore confirmé ni retiré, préférence active, adresse confirmée. Sinon : « annulé avant envoi » avec un code (`cycle_closed`, `cycle_filled`, `date_cancelled`, `job_closed`, `opted_out`, `no_email`, `already_confirmed`, `recipient_ineligible`) ; entreprise non autorisée : attente du rétablissement, sans tentative comptée (`company_unavailable`) |
+| Fermeture | Aucune tentative après la fermeture (H−2, pourvu, date annulée, offre clôturée) : le balayage et la revendication annulent la ligne. Un message déjà accepté peut arriver plus tard : son lien ouvre `/jobs/[id]`, qui relit l'état du cycle ; la confirmation reste refusée (`replacement_closed`) |
+| Envoi | `lib/email/` : configuration serveur (`disabled` par défaut ; `fake` en mémoire, refusé sur tout environnement Vercel ; `resend` refusé en preview, hors production sans `EMAIL_RECIPIENT_ALLOWLIST`, sans `EMAIL_REPLY_TO`, sans clés ou avec un expéditeur hors `easyjobcm.com`) ; rendu FR/EN déterministe depuis les seuls paramètres publics figés (offre, ville, journées, fermeture) ; `Idempotency-Key: replacement-alert/<id>` ; étiquette `outbox_id` ; réveil `after()` dans la route de désistement, sans effet sur sa réponse ; route interne `POST /api/internal/email-outbox` (secret d'au moins 32 caractères, comparaison en temps constant ; 404 sans secret) |
+| Issues | `accepted` (2xx avec identifiant) ; `retry` (429) ; `uncertain` (délai, réseau, 5xx, 409 `concurrent_idempotent_requests`, 2xx sans identifiant, bail expiré) : reprise avec la **même** clé et le même contenu, au plus jusqu'à 23 h après la première tentative ; au-delà : `unknown` (`idempotency_window_elapsed`), jamais de relance aveugle ; `indeterminate` (409 `invalid_idempotent_request`) : `unknown` ; `failed` (autre 4xx) ; 10 tentatives au plus. Une acceptation reçue après l'expiration du bail est enregistrée comme un fait |
+| États | `pending` (en attente), `accepted` (accepté par le fournisseur, ne prouve pas la remise), `delivered` (accepté par le serveur du destinataire, ne prouve pas la lecture), `failed`, `cancelled` (annulé avant envoi), `unknown`. La lecture n'est ni suivie ni déduite : `email.opened` et `email.clicked` sont ignorés, le suivi reste désactivé chez Resend |
+| Événements du fournisseur | `POST /api/webhooks/resend` : signature Svix vérifiée sur le corps brut (HMAC-SHA256, plusieurs signatures, comparaison en temps constant, horodatage à ±5 min) avant toute lecture ; Zod ; `replacement_email_provider_event` dédoublonne par `svix-id`, corrèle par identifiant du message puis par étiquette, applique sans retour en arrière (`sent` → `accepted` ; `delivered` ; `bounced`, `failed`, `suppressed` → `failed` ; `complained` noté) ; identifiant contradictoire ignoré ; 500 en cas de panne de la base (le fournisseur reprend l'événement) |
+| `ANN-22` | `replacement_company_can_alert` (dossier valide, comptes actifs) : sinon aucun avis, ni dans l'application ni par e-mail (`alerts_withheld`) ; `replacement_alerts_resume`, appelé par le balayage, envoie une fois les avis encore pertinents au rétablissement (cycle `open`, places, destinataires revérifiés), fenêtre inchangée. Lecture, candidature et sélection inchangées (une suspension ne bloque toujours que la sélection) |
+| Conservation | Lignes d'envoi et événements effacés après 90 jours par le balayage. Aucune adresse, aucun objet ni corps stockés ; les paramètres de rendu sont effacés dès que plus aucun envoi n'est possible |
+| Journaux | Codes et compteurs seulement (`email.outbox.*`, `email.webhook`) ; ni adresse, ni identifiant de ligne, ni contenu (test) |
+
+Lecture retenue, à confirmer : comme dans 17d-4a, l'avis « Recrutement de remplacement ouvert » de l'entreprise est retenu avec ceux des candidats quand elle ne peut pas recruter, puis envoyé au rétablissement. L'avis du désistement lui-même (« Désistement d'un candidat ») n'est pas concerné.
+
+**Mécanisme d'exécution.** Le réveil après un désistement suffit au cas nominal. Les reprises après une panne, les alertes rétablies par `ANN-22` et les intentions reprises exigent un passage périodique de la route interne. Les options (Vercel Cron, à adapter car il appelle en `GET` ; pg_cron et `pg_net` ; planificateur externe) sont décrites dans `docs/deployment/production.md` §6 quater ; aucune n'est configurée, aucun abonnement ni service distant n'est modifié. Localement : mode `fake` et appel de la route, ou passage direct comme dans la preuve.
+
+**Vérification de la documentation Resend (2026-11-26).** `Idempotency-Key` conservée 24 h (la page ne dit pas explicitement que la durée court depuis la première requête : marge retenue, 23 h depuis la première tentative) ; même clé et même contenu → même réponse sans second envoi ; contenu différent → 409 `invalid_idempotent_request` ; requête en cours → 409 `concurrent_idempotent_requests`. Webhooks signés par Svix, reprises de l'ordre de 27 h, ordre non garanti, doublons possibles (dédoublonnage par `svix-id`). Étiquettes renvoyées dans les événements. Suivi des ouvertures et des clics désactivé par défaut. Non documenté par les pages lues : forme JSON des erreurs, nom exact de la clé `reply_to` dans le corps brut. À vérifier lors de l'essai limité.
+
+### Résultats observés
+
+| Contrôle | Résultat |
+|---|---|
+| `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check .` | ✅ |
+| `pnpm test` | ✅ 694 tests, 57 fichiers (dont `replacement-email` : configuration, rendu FR/EN sans donnée interdite ni lien d'action, signature, vecteur de test Svix, classement des réponses, idempotence simulée, passage d'envoi, journaux) |
+| `pnpm build` (relié à la pile de preuve) | ✅ |
+| Migrations | 56 fichiers identiques (empreintes) entre le dépôt et la pile ; 56 appliquées après réinitialisation. Premier `db reset` interrompu avant toute migration (« error running container », étape d'initialisation du schéma de la CLI) ; second passage complet, sans changement |
+| Types générés | identiques au schéma réinitialisé |
+| Preuve ciblée `replacement-emails` | ✅ **43/43** au troisième passage. Échecs de la preuve elle-même : `execSql` n'accepte qu'une instruction (déclencheur de panne) ; `'-23 hours 1 second'` vaut −22:59:59 en PostgreSQL (la ligne était encore dans la fenêtre : relance légitime) ; une annulation par l'entreprise exige une mission maintenue sur la date (scénario à deux places). Rejouée sur le SQL restauré après les contrôles négatifs : 43/43 |
+| Preuve `replacement-cycles` (S1 à S4 mis à jour pour `ANN-22`) | ✅ **61/61** au premier passage |
+| Contrôles négatifs (SQL saboté sur `easyjob-proof`, puis migration réappliquée) | N1 fermeture ignorée à la revérification → C1, C3, C5, A5 ; N2 mise en file non protégée → F1, F2 (le désistement échoue : `proof_outbox_down`) ; N3 fenêtre d'idempotence retirée (revendication et balayage) → U5, U6 ; N4 dédoublonnage des événements retiré → E1, E5 ; N5 entreprise toujours autorisée → A1 à A5 ; N6 retrait sans annulation de la file → W1. Premier passage de N2 : la preuve s'arrêtait au lieu de signaler l'échec ; F1 et F2 rendus robustes, N2 rejoué |
+| Navigateur (Chrome sans interface par CDP, 375 × 812 tactile, script hors dépôt) | ✅ 10/10 : FR puis EN, carte désactivée par défaut, « pas en service » affiché, bouton inactif sans la case, activation et désactivation enregistrées, aucun défilement horizontal, carte absente pour une entreprise, aucune erreur JavaScript. Défaut visuel relevé sur capture au premier passage (pastille « Activées » peu lisible) : variante corrigée, 10/10 après reconstruction |
+| Suite RLS complète sur l'état final réinitialisé | ✅ **44/44** au premier passage, 1 548 s cumulées (`replacement-cycles` 61/61, `replacement-emails` 43/43) ; pile réinitialisée, application reconstruite en mode `disabled` avec les secrets factices de preuve |
+
+### Limites
+
+- **Envoi réel non activé.** Restent à décider ou à fournir (`ANN-21`) : titulaire du compte et budget, adresse d'expédition exacte, adresse de réponse, planificateur, essai limité, puis `EMAIL_DELIVERY_VERIFIED=true`.
+- Aucun écran d'administration des états d'envoi : lecture en SQL seulement (`docs/deployment/production.md` §6 quater).
+- Désinscription par le lien de l'e-mail : elle ouvre la page de préférence, qui exige une connexion ; pas de désinscription en un clic (`List-Unsubscribe`).
+- Un retrait du consentement pendant une tentative déjà en cours (bail de 2 min) ne peut pas l'arrêter : son issue est enregistrée telle quelle (preuve W3).
+- Durée de conservation de l'historique des choix de préférence : non fixée.
+- Rétablissement `ANN-22` détecté par le balayage : une minute au plus après la revalidation ou la levée de la suspension.
+- DON-05 : Resend stocke les données aux États-Unis ; conformité à confirmer avant la mise en service.
+
+## 55. Suivi — Lot 17d-4b : réutilisation du compte Resend de l'authentification (2026-11-26)
+
+**Informations transmises par l'utilisateur le 2026-11-26** (`[U]`, non vérifiables depuis le dépôt) : le SMTP de Supabase Auth en production est `smtp.resend.com`, avec l'expéditeur `noreply@easyjobcm.com` ; la boîte `support@easyjobcm.com` sera créée plus tard. **Consignes** (`[UV]`) : réutiliser ce fournisseur et cet expéditeur pour 17d-4b, en gardant l'intégration API et ses protections ; ne modifier ni le SMTP de Supabase ni les modèles d'authentification ; le modèle de remplacement reste dans EasyJob ; prévoir une clé dédiée plutôt que de supposer le mot de passe SMTP disponible ; adresse de réponse non configurée et envoi réel désactivé jusqu'à la création et au test de la boîte support. Aucun achat, changement DNS, envoi réel, commit ni push.
+
+### Correction des constats précédents
+
+| Constat | Correction |
+|---|---|
+| §48 et §53 : « SMTP de production non décrit dans le dépôt » | Toujours vrai pour le dépôt (`[auth.email.smtp]` reste commenté dans `supabase/config.toml`, sans changement). En production, Supabase Auth envoie déjà par **Resend** (`smtp.resend.com`, `noreply@easyjobcm.com`) |
+| §53 : « Aucun fournisseur d'envoi applicatif » | Exact pour le code d'EasyJob avant 17d-4b. Le projet dispose déjà d'un compte Resend, utilisé par l'authentification |
+| §54 et `docs/deployment/production.md` : « aucun compte Resend souscrit, domaine non vérifié » | Un compte existe. Restent **à vérifier** (rien n'a été consulté) : titulaire, offre et quotas, état de vérification du domaine `easyjobcm.com` (DKIM, SPF, DMARC), réglages de suivi, clés existantes et leurs droits. Aucune clé dédiée à EasyJob n'est créée |
+| §53 : propositions `notifications.easyjob.cm`, `support@easyjob.cm` | Déjà remplacées le 2026-11-26 (`ANN-21`) ; l'expéditeur retenu est désormais `noreply@easyjobcm.com` |
+
+### Réutilisation prévue (rien n'est activé)
+
+- **Même compte Resend, voie distincte** : Supabase Auth garde son SMTP et ses modèles (`supabase/templates/*.html`, réglages du tableau de bord), sans aucun changement ; 17d-4b passe par l'API HTTP de Resend (`POST /emails`), avec la file, l'idempotence, la revérification et les états déjà livrés. Aucun modèle de remplacement n'est enregistré dans Supabase Auth : le rendu FR/EN reste dans `lib/email/replacement-alert.ts`.
+- **Clé dédiée** : pour le SMTP, Resend utilise une clé d'API comme mot de passe (documentation lue le 2026-11-26). Cette clé n'est ni copiée, ni supposée disponible, ni réutilisée. Il faut créer dans le tableau de bord une clé propre à EasyJob, droit `sending_access` (« Can only send emails »), restreinte au domaine `easyjobcm.com`. Le droit et le domaine d'une clé ne se modifient que dans le tableau de bord. La révoquer n'affecte pas l'authentification.
+- **Expéditeur** : `EMAIL_FROM = EasyJob CM <noreply@easyjobcm.com>` (même adresse que l'authentification).
+- **Réponse** : `EMAIL_REPLY_TO` reste **vide**. La boîte `support@easyjobcm.com` **n'existe pas encore** ; tant qu'elle n'est pas créée et testée, la configuration est refusée et aucun envoi réel n'est possible. Le code refuse aussi une adresse de réponse égale à l'expéditeur ou de forme `noreply` (le corps de l'e-mail ne promet aucune réponse).
+
+### Effets du compte partagé (documentation Resend du 2026-11-26)
+
+| Élément | Portée | Conséquence pour 17d-4b |
+|---|---|---|
+| Débit | 10 requêtes par seconde **par équipe**, toutes clés confondues ; le SMTP a « la même limite que l'API » | Les envois de remplacement (séquentiels) et l'authentification se partagent ce débit. Un 429 côté remplacement est repris plus tard ; à surveiller pour qu'aucun pic n'affecte les codes d'authentification |
+| Quotas | Offre gratuite : 100 e-mails par jour, 3 000 par mois ; offres payantes : quota mensuel. La documentation ne dit pas explicitement si les envois SMTP et API se partagent ce quota | **Risque** : sur l'offre gratuite, des alertes de remplacement pourraient épuiser le quota dont dépendent les e-mails de confirmation et de récupération. Vérifier l'offre et la consommation actuelle avant l'activation. Un éventuel plafond propre aux alertes est une décision produit, non fixée ici |
+| Liste de suppression | Toute l'équipe, tous domaines | Une adresse suspendue après un rebond ou une plainte bloque aussi les alertes (état `failed`, code `suppressed`), et réciproquement |
+| Suivi des ouvertures et des clics | Par domaine | Réglage commun avec l'authentification ; il doit rester désactivé (lecture jamais suivie) |
+| Webhooks | Non précisé pour les envois SMTP | La route `/api/webhooks/resend` accuse sans écriture tout événement sans étiquette `outbox_id` (`ignored_foreign`) : les e-mails d'authentification ne remplissent pas la table des événements |
+
+### Paramètres nécessaires (noms seulement, aucune valeur consultée ni affichée)
+
+| Variable (Vercel, Production, serveur) | Origine | État |
+|---|---|---|
+| `EMAIL_TRANSPORT` | `resend` à l'activation | absente (envoi désactivé) |
+| `RESEND_API_KEY` | clé dédiée `sending_access` restreinte à `easyjobcm.com`, à créer | à créer |
+| `EMAIL_FROM` | `EasyJob CM <noreply@easyjobcm.com>` | décidé, non posé |
+| `EMAIL_REPLY_TO` | `support@easyjobcm.com` après création et test | **à ne pas poser** tant que la boîte n'existe pas |
+| `RESEND_WEBHOOK_SECRET` | webhook à créer dans le même compte | à créer |
+| `EMAIL_DISPATCH_SECRET` | secret propre à la route interne | à créer avec le planificateur |
+| `EMAIL_RECIPIENT_ALLOWLIST` | adresses d'essai autorisées par écrit | pour l'essai limité seulement |
+| `EMAIL_DELIVERY_VERIFIED` | `true` après l'essai vérifié | absente |
+
+### Corrections du code
+
+- `lib/email/config.ts` : adresse de réponse refusée si elle est absente, égale à l'expéditeur ou de forme `noreply`.
+- `app/api/webhooks/resend/route.ts` : événement authentique sans étiquette `outbox_id` → 200 `ignored_foreign`, aucune écriture.
+- Tests : `replacement-email` (expéditeur existant accepté, réponse `noreply` refusée, boîte non créée → envoi refusé) ; preuve `replacement-emails` E7 (événement d'un e-mail d'authentification signé : accusé sans écriture).
+
+**Résultats observés** (fournisseur simulé, pile `easyjob-proof`, SQL inchangé depuis le §54) : `pnpm typecheck`, `pnpm lint` ✅ ; `pnpm test` ✅ 695 tests, 57 fichiers ; `pnpm build` relié à la pile ✅ ; preuve `replacement-emails` ✅ **44/44** au premier passage (E7 compris). Suite RLS complète non relancée : migrations et fonctions inchangées depuis la suite du §54 (44/44) ; seules la route du webhook, la configuration et la preuve ciblée ont changé. Aucun contrôle négatif propre au filtre E7 : sans lui, l'événement serait écrit (`unknown_message`) et E7 échouerait.
+
+**Limites.** Rien n'a été vérifié dans les tableaux de bord Resend ou Supabase. Le partage des quotas entre SMTP et API n'est pas documenté par Resend. La boîte `support@easyjobcm.com` n'existe pas : l'envoi réel reste impossible par construction.
+
+## 56. Revue — Lot 17d-4b : reprises, fermeture, planificateurs, purge, webhooks (2026-11-26)
+
+> **Correction du 2026-11-26** (§57) : la règle « une ligne encore utile (cycle ouvert) n'est effacée qu'après sa fin » (point 4 et preuve T3 ci-dessous) est retirée : elle pouvait prolonger la conservation au-delà des 90 jours décidés. La preuve compte 55 cas ; le SRS et `docs/testing/local-proofs.md` sont alignés.
+
+**Consigne** (`[UV]`, 2026-11-26) : terminer la revue de 17d-4b sans élargir son périmètre ; corriger seulement les défauts constatés ; fournisseur simulé et `easyjob-proof` uniquement. Contexte inchangé : SMTP de Supabase Auth `smtp.resend.com` et `noreply@easyjobcm.com` selon l'utilisateur (aucun tableau de bord consulté), SMTP et modèles d'authentification non modifiés, clé dédiée à configurer, `EMAIL_REPLY_TO` vide et envoi réel désactivé tant que `support@easyjobcm.com` n'est pas créée. Décisions : `ANN-21`, `ANN-22`.
+
+### Résultats des cinq vérifications
+
+| Point | Constat sur le code du §54-§55 | Correction |
+|---|---|---|
+| 1. Reprises et idempotence | Même clé (`replacement-alert/<id>`) et mêmes paramètres de rendu (offre, journées, fermeture, **langue**) figés à la première revendication. **Défaut** : l'adresse (relue à chaque tentative), la configuration (expéditeur, réponse, URL) et le modèle (code) n'étaient pas figés ; seule la vérification de Resend (409 `invalid_idempotent_request`) protégeait d'une reprise au contenu différent | Empreinte SHA-256 du message complet (destinataire, expéditeur, réponse, objet, textes, étiquettes, clé), calculée par le serveur et liée à la ligne au contrôle final. Après une issue incertaine, un contenu différent est refusé **sans appel ni nouvelle clé** : état `unknown`, code `payload_changed`. Stockage : l'empreinte seule (pseudonyme, jamais l'adresse), nécessaire pour comparer ; effacée à tout état accepté ou final, et au plus tard avec la ligne (90 jours). La langue reste stable (paramètres figés) |
+| 2. Fermeture du cycle | **Défaut** : la revérification avait lieu à la revendication d'un lot (jusqu'à 50 lignes) ; l'appel d'une ligne pouvait partir plusieurs minutes après son contrôle (délai de 10 s par appel précédent). Le document promettait « aucun envoi après la fermeture » | Contrôle final par ligne, juste avant l'appel (`replacement_email_presend`, dans la base : cycle, places, date, entreprise, destinataire, préférence, adresse, contenu, bail encore valide). Course résiduelle documentée : un appel autorisé juste avant la fermeture peut être accepté ou livré après elle. Le lien relit l'état ; confirmation et sélection restent refusées (`replacement_closed`) |
+| 3. Planificateurs | **Contradiction documentaire** : « pg_cron chaque minute » d'un côté, « aucun planificateur configuré » de l'autre, sans distinguer les deux traitements | Procédure de déploiement §6 quater : tableau « Deux traitements distincts ». Balayage SQL : créé par la migration (pg_cron), installé et exécuté localement, actif en production dès `db push` si pg_cron est activé (à constater) ; il n'appelle jamais Resend. Envoi API : réveil après un désistement seulement ; passage périodique **non configuré** (options listées, rien d'installé) |
+| 4. Purge à 90 jours | **Défaut** : une ligne de plus de 90 jours d'un cycle encore ouvert était effacée, puis **recréée** par la reprise des intentions (nouvelle ligne, nouvelle clé : doublon possible). Un webhook tardif créait une ligne d'événement (`unknown_message`) | Horizon unique de 90 jours : la reprise ignore les intentions plus anciennes ; une ligne encore utile (cycle ouvert, en attente) n'est effacée qu'après sa fin ; ses événements partent avec elle. Webhook tardif : ignoré sans écriture ni envoi |
+| 5. Isolation des webhooks | **Défaut** : après la signature, la présence d'`outbox_id` suffisait ; un événement pouvait lier une ligne jamais tentée, et des événements sans correspondance (inconnus, incohérents) créaient des lignes | La route exige `outbox_id`, `kind = replacement_alert` et l'identifiant du message ; la base n'applique l'événement qu'à une ligne réellement tentée dont l'identifiant concorde, ou, si la réponse HTTP n'est pas encore enregistrée, à une ligne sans identifiant (identifiant libre, alors lié). Tout le reste (authentification, inconnu, incohérent, identifiant d'une autre alerte, ligne purgée) est ignoré **sans aucune écriture**. Doublons et désordre : inchangés (dédoublonnage par `svix-id`, aucun retour en arrière) |
+
+Autre défaut corrigé en passant : un bail expiré était toujours tenu pour une issue incertaine, même sans appel (arrêt entre la revendication et l'envoi). La tentative n'est désormais comptée qu'au contrôle final, et seul un bail expiré pendant un appel (`in_flight`) rend l'issue incertaine. Un rendu invalide ferme la ligne sans appel (`blocked`, `render_invalid`).
+
+**Code modifié** : migration `20261129120000` (non commitée, modifiée sur place : colonnes `in_flight` et `payload_digest`, fonctions `replacement_email_presend` (nouvelle), `replacement_email_claim`, `replacement_email_record`, `replacement_email_provider_event`, `replacement_email_sweep`, `replacement_email_finalize`) ; `lib/email/dispatcher.ts` ; `app/api/webhooks/resend/route.ts` ; types générés ; tests `replacement-email` ; preuve `replacement-emails`.
+
+### Preuves exécutées
+
+| Contrôle | Résultat |
+|---|---|
+| `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check .` | ✅ |
+| `pnpm test` | ✅ 697 tests, 57 fichiers (`replacement-email` : contrôle final refusé → aucun appel ; empreinte stable pour un même message, différente si l'adresse, la langue ou la configuration change, insensible à la casse de l'adresse) |
+| `pnpm build` relié à la pile de preuve | ✅ |
+| Migrations et types | 56 fichiers identiques (empreintes) entre le dépôt et la pile, 56 appliquées après réinitialisation ; types générés identiques au schéma réinitialisé |
+| Preuve `replacement-emails` | ✅ **54/54** (44 cas adaptés et 10 nouveaux : U3 bail avec et sans appel, U7 langue changée, U8 adresse changée, U9 modèle changé, C7 fermeture entre revendication et appel, C8 course résiduelle, E8 webhook avant la réponse HTTP, E9 étiquette jamais tentée et identifiant d'une autre alerte, T2 purge sans recréation et webhook tardif, T3 ligne ancienne encore utile, X4 planification du balayage). Premier passage 53/54, **défaut de preuve** : T1 vieillissait une ligne sans son intention (état impossible, les deux naissant dans la même transaction) ; la reprise la recréait à juste titre et T2 l'envoyait. T1 vieillit désormais les deux. Sorties d'échec conservées hors dépôt |
+| Contrôles négatifs (SQL saboté sur `easyjob-proof`, migration réappliquée après chaque) | NR1 contrôle final retiré → C7 ; NR2 empreinte non comparée → U8, U9 (le fournisseur simulé répond alors 409 `invalid_idempotent_request` : second filet, mais un appel est fait) ; NR3 correspondance des événements retirée → E4, E5, E9 ; NR4 reprise sans horizon → T2 ; NR5 purge d'une ligne encore utile → T3 ; NR6 bail toujours incertain → U3. NR2 : la preuve s'arrêtait ensuite dans E9 (**défaut de preuve** : recherche d'une ligne `payload_changed`) ; E9 rendu robuste, non rejoué sous sabotage |
+| Suite RLS complète sur l'état final réinitialisé | ✅ **44/44** au premier passage, 1 519 s cumulées (`replacement-cycles` 61/61, `replacement-emails` 54/54) |
+| Non rejoués | Navigateur (écran inchangé) ; contrôles négatifs du §54 (protections inchangées) |
+
+### Prérequis d'activation encore ouverts
+
+À vérifier dans Resend, sans valeur supposée : titulaire, offre et quotas (partagés avec l'authentification), état du domaine `easyjobcm.com`, suivi des ouvertures et des clics (désactivé attendu), webhooks des envois SMTP. À créer : clé dédiée `sending_access` restreinte au domaine, webhook et son secret, secret de la route interne. À créer puis tester : `support@easyjobcm.com` (inexistante), avant de poser `EMAIL_REPLY_TO`. À choisir : planificateur de l'envoi API. À constater : pg_cron activé sur le projet de production. Puis essai limité autorisé, et `EMAIL_DELIVERY_VERIFIED=true`. Restent à décider : durée de conservation de l'historique des préférences ; éventuel plafond des alertes ; DON-05.
+
+**Hors de cette revue** : le SRS et `docs/testing/local-proofs.md` n'ont pas été modifiés (consigne : registre, audit, plan et procédure de déploiement seulement). Le SRS dit encore « jamais après la fermeture », et la procédure des preuves compte encore 44 cas au lieu de 54 : à aligner dans une passe ultérieure.
+
+## 57. Correction — Lot 17d-4b : conservation de 90 jours et alignement documentaire (2026-11-26)
+
+**Consigne** (`[UV]`, 2026-11-26) : respecter la conservation de 90 jours validée (`ANN-21`) sans exception ni conservation prolongée, empêcher toute recréation après la purge ; aligner le SRS, la procédure des preuves, le registre, le plan et la procédure de déploiement. Durée de conservation de l'historique des préférences : toujours **à décider**. Envoi réel désactivé ; `support@easyjobcm.com` inexistante, `EMAIL_REPLY_TO` vide ; SMTP et modèles d'authentification inchangés.
+
+**Vérifications.**
+- **Point de départ** : `ANN-21` fixe une durée (« données opérationnelles minimales d'envoi pendant 90 jours ») sans point de départ. Ce lot l'applique depuis la création de la ligne d'envoi, comme depuis le §54 (aucun nouveau point de départ) : c'est le plus tôt possible, aucune donnée d'envoi ne dépasse donc 90 jours. À confirmer si un autre point de départ était voulu. **Validé le 2026-11-26 (§58).**
+- **Durée d'un cycle** : un cycle ferme à H−2 du début concerné ; il s'ouvre au désistement, qui peut survenir dès la sélection. Les dates d'offre ne sont bornées que vers le passé (`start_date ≥ aujourd'hui`, `lib/validations/job.ts`) ; les preuves utilisent des dates de 2099. Un cycle peut donc rester ouvert plus de 90 jours : l'exception du §56 (« ligne encore utile gardée jusqu'à sa fin ») prolongeait bien la conservation.
+
+**Correction.** `replacement_email_sweep` efface toute ligne d'envoi créée depuis plus de 90 jours, quel que soit son état ou celui du cycle, avec ses événements. La reprise des intentions reste bornée au même horizon (avis de moins de 90 jours) : une ligne et son intention naissent dans la même transaction, une ligne recréée après un échec de mise en file est postérieure à son intention, donc une ligne effacée n'a jamais d'intention reprise. Conséquence assumée : une alerte encore en attente au bout de 90 jours (cycle ouvert, aucun passage d'envoi) est effacée sans être envoyée. L'empreinte du message et les paramètres de rendu sont effacés dès qu'aucune reprise n'est possible, et **au plus tard avec la ligne, 90 jours après sa création** (affirmation alignée dans la migration, le registre et la procédure de déploiement). Aucun autre stockage ni conservation prolongée n'est ajouté.
+
+**Alignement documentaire.** SRS : « jamais après la fermeture » remplacé par le contrôle réel (aucune nouvelle tentative après la fermeture ; une tentative autorisée juste avant peut encore être acceptée ou livrée après elle). `docs/testing/local-proofs.md` : 55 cas et méthodes de la revue. Registre (`ANN-21`), plan, procédure de déploiement (§6 quater : « Trois traitements distincts » — balayage SQL pg_cron installé par la migration, qui n'appelle pas Resend ; envoi déclenché après un désistement ; planificateur périodique de l'envoi API, non configuré, indispensable aux reprises et aux envois après un rétablissement `ANN-22` — et règle de conservation).
+
+**Contrôles exécutés** (pile `easyjob-proof` uniquement ; `easyjob-cm` non touchée) :
+
+| Contrôle | Résultat |
+|---|---|
+| Preuve `replacement-emails` | ✅ **55/55** au premier passage : T2 (purge, balayages répétés, webhook tardif) renforcé, T3 réécrit (ligne en attente d'un cycle ouvert effacée à 90 jours, jamais envoyée ni recréée, webhook tardif ignoré), T4 nouveau (limite : 89 j 23 h 59 min gardée, 90 j 1 s effacée) |
+| Contrôles négatifs | NX1 exception réintroduite → T3, T4 ; NX2 reprise sans horizon → T2, T3 ; SQL d'origine réappliqué après chaque |
+| `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check .`, `pnpm test` | ✅ (697 tests) |
+| Migrations et types | 56 fichiers identiques (empreintes), 56 appliquées après réinitialisation ; types générés identiques (aucune colonne modifiée) |
+| `pnpm build` | non relancé : aucun code applicatif modifié (SQL, preuve et documents seulement) |
+| Suite RLS complète sur l'état final réinitialisé | ✅ **44/44** au premier passage, 1 583 s cumulées (`replacement-cycles` 61/61, `replacement-emails` 55/55) |
+
+Aucun échec de code ni de preuve dans cette passe.
+
+## 58. Validation — Lot 17d-4b : point de départ de la conservation (2026-11-26)
+
+**Proposition** (§57, « Point de départ ») : appliquer les 90 jours d'`ANN-21` depuis la création de la ligne d'envoi. **Réponse de l'utilisateur** (`[UV]`, 2026-11-26) : « J'approuve le point de départ des 90 jours : la création de la ligne d'envoi. » Enregistrée dans `ANN-21`.
+
+**Portée.** La validation fixe le point de départ seulement. Elle ne fixe pas la durée de conservation de l'historique des préférences (toujours **à décider**) et ne valide aucun autre point ouvert d'`ANN-21` (plafond des alertes, planificateur de l'envoi API, essai limité, DON-05).
+
+**Précisions alignées** (registre, plan, procédure de déploiement, procédure des preuves, SRS) :
+- **Moment de la purge** : une ligne est effacée au premier passage du balayage à partir de son échéance (création + 90 jours), soit dans la minute tant que la tâche pg_cron tourne ; sans balayage, rien n'est effacé.
+- **Portée de la preuve** : T4 encadre la limite (89 j 23 h 59 min gardée, 90 j 1 s effacée) ; l'instant exact n'est pas testé. Le commentaire de T4 dans `scripts/proof-replacement-emails.ts` dit encore « limite exacte » : non modifié (aucun changement de code dans cette passe).
+- **État** : 17d-4b terminé et vérifié localement (§57) ; activation réelle en attente des prérequis recensés (`docs/deployment/production.md` §6 quater, `ANN-21` « Reste ouvert »). Envoi réel désactivé, `EMAIL_REPLY_TO` vide.
+
+Aucun changement de code ni de SQL ; contrôle de cohérence et de formatage seulement.
+
+## 59. Cadrage — Lot 17d-4c : remplacement sur une période commencée (2026-11-27)
+
+**Consigne** (`[U]`, 2026-11-27) : cadrer 17d-4c sans l'implémenter ; ne pas redemander les décisions validées ; n'identifier que les modalités encore ouvertes (arrondi, journées remplaçables, référence des seuils d'ouverture et de fermeture, articulation avec les cycles existants) ; aucune règle nouvelle de paiement, de sanction ni de réputation. Aucun code ni migration.
+
+**État Git au moment du cadrage.** 17d-4b commité sur `feat/lot-17d-4b-replacement-emails` (`ca55144`) et poussé ; PR vers `main-dev` à ouvrir (CLI GitHub absente du poste) ; aucune fusion ni aucun déploiement. Ce cadrage est rédigé sur `docs/lot-17d-4c-cadrage`, créée depuis ce commit, sans commit.
+
+### 59.1 Décisions applicables (rappel, non rediscutées)
+
+| Identifiant | Ce qui est validé | Ce qui n'en découle pas |
+|---|---|---|
+| `ANN-19` (`[UV]` 2026-11-25) | Remplacement limité aux journées restantes d'une période commencée ; nouveau contrat pour le remplaçant, limité à ces journées ; montant au prorata de leurs heures prévues dans le contrat initial (formule de `MNT-06`) ; contrat, historique et travail reconnu du premier candidat conservés | Arrondi, paiement, remboursement (« sans arrondi nouveau ») ; désistement partiel d'une période non commencée ; `MNT-12`, `MNT-13` |
+| `ANN-14` (`[UV]` 2026-11-20, 2026-11-25) | Déclencheur (désistement enregistré, place réellement libérée), ouverture à au moins 4 h, fermeture à H−2, destinataires, confirmation explicite liée au cycle, contrôles revérifiés à « Signer et sélectionner », cycle tracé ; journées au choix : seuils par journée | Référence des seuils pour un ensemble de journées restantes d'une période (seul le cas « journée au choix » et « période entière » est fixé) |
+| `ANN-20` (`[UV]` 2026-11-25) | Le candidat désisté ne revient pas sur les journées qu'il a abandonnées pendant ce cycle | — |
+| `MNT-13` (à décider) | — | Frais, facturation, remboursement : rien n'est présenté comme payé ou remboursé |
+| `ANN-21`, `ANN-22` | Alertes e-mail et avis retenus : parcours de 17d-4b réutilisable | — |
+
+### 59.2 Parcours existants (constat du code)
+
+- **Désistement en cours de période** (`request_candidate_cancellation`, `20261128120000`) : seules les journées non commencées peuvent être annulées (`day_started`, `day_already_begun`). Si toutes les journées restantes sont annulées ou confirmées, `mission_close_if_interrupted` annule la mission (`candidate_cancellation_interrupted`) mais **la candidature reste `selected` et la place reste occupée** (« le support examine la poursuite et le remplacement »). Si le candidat garde des journées, la mission continue.
+- **Aucun cycle n'est ouvert** pour une mission dont une journée a commencé, est confirmée ou dont le début est passé (`replacement_cycle_on_withdrawal`, test explicite « hors 17d-4a (ANN-19) »), ni pour une portée dont une date est annulée par l'entreprise (`job_has_cancelled_date` pour une période entière).
+- **Cycle** : un seul par portée, clé unique `(job_id, job_day_id)` ; portée « offre entière » quand `job_day_id` est vide ; fenêtre figée à l'ouverture (`starts_at` = début de la période, `closes_at` = H−2) ; places = places libérées − pourvues, bornées par `positions_available − positions_filled` de l'offre.
+- **Contrat** (`selection_prepare`) : pour une période, toutes les journées effectives de l'offre et `mission_pay_per_candidate` de l'offre ; modèle « formalisé » à partir de 3 journées. Le montant est un **entier** en XAF (`mission_pay_per_candidate integer`, contrainte `> 0`, recopié dans `contract_data`).
+- **Montant acquis** (`mission_acquired_amount`, `MNT-06`) : forfait × minutes prévues des journées confirmées ÷ minutes prévues de toute la période, sur les horaires du contrat (`contract_day_minutes`, pause non déduite) ; valeur exacte à quatre décimales, information seulement.
+- **Unité « offre »** (`REP-04`) : une période abandonnée en cours (candidature `selected`, mission annulée) bloque l'unité sans issue (17d-0 D1), jusqu'à 17d-5. Ce cadrage n'y touche pas.
+
+### 59.3 Exemple chiffré (journées de durées différentes)
+
+Forfait du contrat initial : **50 000 XAF** pour cinq journées. Horaires prévus du contrat (pause non déduite, `MNT-06`) :
+
+| Journée | Horaires | Minutes prévues | Situation |
+|---|---|---|---|
+| J1 | 08:00–16:00 | 480 | réalisée (confirmée) |
+| J2 | 08:00–16:00 | 480 | réalisée (confirmée) |
+| J3 | 08:00–15:00 | 420 | désistement |
+| J4 | 08:00–13:00 | 300 | désistement |
+| J5 | 08:00–14:00 | 360 | désistement |
+| **Total** | | **2 040** | |
+
+- **Contrat du remplaçant** (J3 à J5, 1 080 min) : 50 000 × 1 080 ÷ 2 040 = **26 470,588235…** XAF.
+- **Travail reconnu du premier candidat** (`MNT-06`, information inchangée) : 50 000 × 960 ÷ 2 040 = 23 529,4118 XAF (exact : 23 529,411764…).
+- Les deux valeurs exactes totalisent 50 000. Le résultat n'est **pas entier** : c'est la modalité d'arrondi (59.4, point 1).
+- **Variante des seuils** : désistement de J3 à J5 enregistré à 05:00 le jour de J3 (3 h avant son début). Selon la référence retenue (59.4, point 3) : aucun cycle (référence = J3, moins de 4 h), ou cycle sur J4 et J5 seulement (660 min : 50 000 × 660 ÷ 2 040 = 16 176,470588… XAF), J3 restant non pourvue.
+
+### 59.4 Modalités encore ouvertes (à décider)
+
+1. **Arrondi du montant du contrat du remplaçant.** Le prorata est souvent fractionnaire, alors que le contrat ne stocke qu'un entier. **Contradiction à trancher** : `ANN-19` exclut tout « arrondi nouveau », mais `MNT-01` et le schéma imposent un montant entier (`integer`). Options, sans recommandation de prix :
+   - A. Contrat au montant exact (quatre décimales, comme `acquired_exact`) : aucun arrondi, mais nouveau format de montant pour ce seul contrat (affichage `formatXafExact`, écrans et preuves à adapter) ;
+   - B. Contrat entier par une règle d'arrondi explicite (inférieur, comme le plafond de `MNT-11`, ou autre) : arrondi nouveau, donc contraire à la lettre d'`ANN-19` sauf décision ;
+   - C. Autre lecture fournie par l'utilisateur.
+   L'arrondi d'un versement (`MNT-12`) reste distinct et hors de ce lot.
+2. **Journées remplaçables.** À préciser :
+   - seulement quand le candidat abandonne **toutes** ses journées restantes (mission interrompue), ou aussi quand il en garde certaines (par exemple J4 seule annulée, J3 et J5 conservées) ;
+   - une journée restante déjà annulée par l'entreprise (`ANN-08`) : exclue de l'ensemble, ou empêche tout cycle (règle actuelle pour une période entière) ;
+   - une journée restante sous moins de 4 h au moment du désistement : exclue, ou bloque l'ensemble (lié au point 3) ;
+   - le désistement partiel d'une période **non commencée** reste hors d'`ANN-19` : hors 17d-4c sauf décision.
+3. **Référence des seuils d'ouverture (au moins 4 h) et de fermeture (H−2).**
+   - A. Début de la **première journée remplaçable** : un seul contrat pour toutes les journées remplaçables, cycle fermé à H−2 de cette journée (lecture la plus proche de la « période entière ») ;
+   - B. **Chaque journée** (comme les journées au choix d'`ANN-14`) : les journées dont H−2 est passée sortent de l'ensemble ; le contrat couvre celles encore ouvertes à la signature, et son montant dépend donc du moment de la sélection ;
+   - C. Ensemble figé à l'ouverture, avec la référence A pour l'ouverture et la fermeture.
+4. **Articulation avec les cycles existants.**
+   - **Portée** : la clé « un cycle par offre ou journée » ne distingue pas les journées restantes. Il faut un cycle par ensemble de journées (ou par désistement source), distinct du cycle d'une période non commencée.
+   - **Plusieurs désistements dans la même période**, à des dates différentes (A quitte à partir de J3, B à partir de J4) : un cycle par ensemble, aux montants différents, ou un regroupement.
+   - **Places** : la candidature interrompue reste `selected` et occupe sa place. Le remplaçant doit-il compter dans `positions_filled`, et l'offre paraître complète ? Il faut éviter tout dépassement sans libérer la place du premier candidat.
+   - **Réutilisations sans changement de règle** : annulation par l'entreprise d'une date de l'ensemble (consigne (a) d'`ANN-14` : fermeture du cycle) ; avis retenus (`ANN-22`) ; e-mails (`ANN-21`) ; exclusion du candidat désisté (`ANN-20`). À confirmer seulement si l'ensemble partiel change leur lecture.
+   - **Unité « offre »** (`REP-04`) : un cycle ouvert tient déjà le recrutement ouvert. Le blocage d'une période abandonnée relève de 17d-5. Aucune règle de réputation n'est déduite ici.
+
+### 59.5 Plan d'implémentation (après arbitrage des points 1 à 4)
+
+1. **Migration** :
+   - portée « journées restantes » du cycle (journées figées et désistement source) ;
+   - ouverture depuis la branche « mission interrompue » de `request_candidate_cancellation`, sans libérer la place du premier candidat ;
+   - fonction de prorata sur les horaires du contrat initial (`contract_day_minutes`) ;
+   - montant du contrat selon le point 1 ;
+   - `selection_prepare` et `contract_select_core` limités aux journées remplaçables ;
+   - compteurs de places selon le point 4 ;
+   - garde de la consigne (a) d'`ANN-14`.
+2. **Écrans FR/EN** : offre et alerte (journées concernées, montant du contrat selon le point 1), liste des candidats de l'entreprise, contrat. Aucune mention de paiement ni de remboursement (`MNT-13`).
+3. **E-mail** : rendu de 17d-4b étendu à la liste des journées, sans nouvelle règle.
+4. **Preuves** : extension de `replacement-cycles` ou nouvelle preuve. Cas à couvrir :
+   - montant (exemple 59.3) ;
+   - seuils à la limite ;
+   - plusieurs désistements ;
+   - date annulée par l'entreprise ;
+   - premier candidat inchangé (contrat, historique, montant acquis) ;
+   - aucun dépassement de places ;
+   - contrôles négatifs ;
+   - suite RLS.
+5. **Documents** : registre (`ANN-19` livré, modalités tranchées), SRS, plan, audit.
+
+Aucun code ni migration n'est écrit à ce stade.
+
+## 60. Lot 17d-4c : remplacement sur une période commencée — validation et livraison locale (2026-11-27)
+
+**Consigne** (`[U]`, 2026-11-27) : enregistrer la validation `[UV]` des règles proposées pour 17d-4c avec la proposition et le « oui » de l'utilisateur, puis implémenter le lot ; tester uniquement sur `easyjob-proof` ; aucun commit, push, fusion, déploiement ni envoi réel (`EMAIL_REPLY_TO` vide, envoi désactivé).
+
+**Validation enregistrée** (`ANN-19`, `docs/product/DECISIONS.md`). Proposition : les règles « 1. Déclencheur et périmètre » à « 5. Parcours existants » du message de l'utilisateur du 2026-11-27, exemple chiffré compris, qui tranchent les modalités 1 à 4 du cadrage §59. Réponse : « Je valide les règles proposées pour 17d-4c ci-dessous. Enregistre cette validation [UV] du 27 novembre 2026 avec la proposition et mon « oui », puis implémente le lot. » Arbitrages par rapport au §59 : arrondi → total au franc inférieur, une seule fois, sur ce seul contrat (« sans arrondi nouveau » remplacé sur ce périmètre, historique conservé) ; journées → abandon partiel admis, journée trop proche ou annulée par l'entreprise exclue sans bloquer les autres ; seuils → ensemble figé à l'ouverture, référence = première journée retenue (option 3 C) ; articulation → un cycle par désistement, capacité par journée.
+
+**État Git vérifié** (`git fetch`, 2026-11-27). `origin/main-dev` = `81b533b` (17d-4a) ; 17d-4b commité (`ca55144`) et poussé sur `feat/lot-17d-4b-replacement-emails`, **non fusionné** ; état de la PR non vérifiable (CLI GitHub absente du poste). La branche locale `main-dev` est en retard (`63eabc8`). Travail sur `docs/lot-17d-4c-cadrage`, créée depuis `ca55144` : le lot dépend donc de 17d-4b non fusionné. Stash `stash@{0}` (sauvegarde automatique de lint-staged) conservé, non appliqué. Cadrage §59 et modifications documentaires existantes conservés. Corrections des états périmés : registre (`ANN-21`, `ANN-22`, `ANN-14`), plan (lot 17, 17d-4b), SRS (« non commité » → commité et poussé, non fusionné). Le §59 garde son texte d'origine (« PR vers `main-dev` à ouvrir ») : c'était l'état noté ce jour-là.
+
+### 60.1 Livré
+
+| Élément | Contenu |
+|---|---|
+| Migration | `20261130120000_replacement_started_period.sql` |
+| Cycle | `replacement_cycles.kind` (`scope` pour 17d-4a, `remaining_days` pour 17d-4c) ; contrat source, mission, candidature et désistement sources ; trace `source_pay`, `minutes_replaced`, `minutes_total`, `pay_exact` (6 décimales), `contract_pay`, `pay_rounding = 'floor_total_once'` ; contrainte `replacement_cycles_kind_chk` qui recalcule le montant ; colonnes figées par la garde existante. Un cycle par désistement et par mission (index unique) ; l'index « un cycle par portée » ne vaut plus que pour 17d-4a. Clés « source » sans cascade (`NO ACTION` différé) : la suppression d'un contrat ou d'une mission source ne supprime jamais un cycle ni le contrat d'un remplaçant |
+| Journées figées | `replacement_cycle_days` (fermée aux sessions et à la clé service, lignes immuables, suppression avec l'offre) : date, horaires lus dans `contract_data.days` du contrat source, début et fin de la journée abandonnée, minutes prévues |
+| Ouverture | `replacement_cycle_on_started_withdrawal`, appelée par `request_candidate_cancellation` pour chaque mission non entièrement libérée : période complète, sélection toujours tenue, période commencée (journée commencée, confirmée ou dont le début est passé : complément exact du refus de 17d-4a). Journées de ce désistement classées une fois ; motifs d'exclusion (`too_close`, `company_cancelled`, `started`, `not_in_contract`) tracés dans l'événement `opened` avec le calcul complet. Aucune journée retenue → aucun cycle |
+| Places | Une place par cycle, bornée pour chaque journée figée par les places de l'offre moins les engagements encore actifs ce jour-là (`replacement_day_occupancy` : journée non annulée, mission en cours, sélection tenue). Contrôle relu par « Signer et sélectionner » sous le verrou exclusif de l'offre. Le remplaçant n'entre pas dans `positions_filled` (`sync_job_positions_filled`) : la place reste celle du premier candidat, toujours `selected` |
+| Sélection | `selection_prepare` : journées figées, montant du cycle, modèle selon le nombre de journées, marque `replacement` au contrat ; dates annulées toujours refusées (`date_cancelled`) |
+| Entreprise annule | `replacement_cycles_on_company_cancellation` : un cycle `remaining_days` ne ferme que si la date annulée appartient à ses journées figées (règle de 17d-4a) ; l'ensemble n'est jamais réécrit |
+| ANN-20 | Étendu aux dates figées que le candidat a lui-même abandonnées sur l'offre ; « déjà sélectionné » = engagement encore actif sur une date figée |
+| Lectures | `job_replacement_cycles` et `company_replacement_cycles` : `kind`, `days`, `contract_pay` ; `company_job_applicants` : date annulée lue sur les journées figées |
+| Avis et e-mail | Avis dans l'application : journées restantes et montant fixe (« 26 470 F CFA ») ; rendu de l'e-mail sur les journées figées ; file existante, aucun envoi (`EMAIL_TRANSPORT=disabled`) |
+| Écrans FR/EN | Candidat : journées, horaires, montant fixe et base de calcul avant la confirmation, consentement propre au contrat limité, introduction adaptée ; entreprise : journées, montant et base de calcul ; contrat : mention « contrat de remplacement » |
+| Tests | Preuve `replacement-started-period` (36 cas) ; test `replacement-started-period` |
+
+Aucun paiement, frais, remboursement, sanction ni changement de réputation ajouté. Contrat, travail confirmé et montant reconnu du premier candidat inchangés (preuve M9 : 23 529,4118 XAF avant et après).
+
+### 60.2 Cas réellement non tranchés (isolés, à décider) — validés `[UV]` le 2026-11-27, voir §60.7
+
+1. **Montant nul après arrondi.** Exemple : contrat source de 10 XAF sur 31 journées de 12 h (22 320 min), une journée de 1 h retenue → floor(10 × 60 ÷ 22 320) = 0. Comportement provisoire : aucun cycle (aucun contrat à 0 XAF n'est proposé ; la contrainte exige au moins 1 XAF). Non atteint par les montants réalistes, mais possible en base (`mission_pay_per_candidate > 0` seulement).
+2. **Désistement du remplaçant avant le début de son propre contrat.** Exemple : R sélectionné pour J3–J5 (26 470 XAF) se désiste de J3–J5, ou de J5 seule, la veille de J3. Son contrat n'a pas commencé : la règle « période commencée » s'apprécie aujourd'hui sur sa mission ; la voie de 17d-4a mesure le seuil depuis le début de la période de l'offre, déjà passé. Résultat : aucun cycle. Après le début de J3, un désistement de R ouvre bien un cycle 17d-4c calculé sur **son** contrat (contrat source). À décider : faut-il rouvrir les journées de R avant son début, et sur quel montant ?
+3. **Lecture d'ANN-20 pour un désistement antérieur.** Un candidat qui s'était désisté de toute la période avant son début (cycle 17d-4a) est exclu des cycles 17d-4c de la même offre (contrôle hérité de 17d-4a, sur toute l'offre). ANN-20 dit « pendant ce cycle » ; lecture conservatrice appliquée, à confirmer.
+
+Constat, sans décision nouvelle : `job_replacement_cycles` (lisible par les visiteurs, comme le montant de l'offre) expose le montant fixe du contrat de remplacement ; il dérive du contrat du premier candidat, sans aucune autre donnée de celui-ci.
+
+### 60.3 Défauts trouvés pendant le lot et corrigés
+
+| Défaut | Cause vérifiée | Correction |
+|---|---|---|
+| Purge des preuves en échec (`missions_application_id_fkey`) | Clé `source_contract_id … on delete cascade` : supprimer un contrat supprimait le cycle, puis la candidature du remplaçant encore référencée par sa mission | Clés « source » en `NO ACTION` différé |
+| Purge toujours en échec (`replacement_cycle_days: rows are immutable`) | `job_day_id … on delete set null` : la suppression d'une journée d'offre tentait un `UPDATE` d'une ligne figée | `on delete cascade` (la journée figée suit son offre) |
+| Écran candidat, 375 × 812 : case et bouton « Confirmer » masqués | La section est rendue dans `div.relative.z-10` (`job-detail-client.tsx`), contexte d'empilement qui piégeait le voile `z-50` sous la barre d'action fixe (`z-30`) et la navigation (`z-40`). Défaut présent depuis 17d-4a, devenu bloquant avec une fenêtre plus haute | Fenêtre rendue par portail vers `<body>` (créée après le clic, aucun rendu serveur), hauteur bornée et défilable |
+| Texte trompeur | Introduction « les horaires et les conditions de l'offre ne changent pas », fausse pour un remplacement de journées restantes (montant différent) | Introduction propre (`introRemaining`, FR/EN) dès qu'un cycle `remaining_days` est affiché |
+
+Remarques sans correction (hors périmètre) : le composant `Dialog` du dépôt ne pose pas `role="dialog"` ; la carte du contrat affiche « Période complète · 3 journées » pour un contrat de remplacement (la mention qui suit le précise).
+
+### 60.4 Vérifications
+
+| Contrôle | Résultat |
+|---|---|
+| Migrations | Appliquées par `supabase db reset` sur `easyjob-proof` uniquement (`easyjob-cm` non touchée), après chaque correction ; types régénérés depuis cette pile, identiques au fichier (`diff`) |
+| `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check .` | ✅ |
+| `pnpm test` | ✅ 58 fichiers, 705 tests |
+| `pnpm build` | ✅ (application reliée à la pile de preuve, port 3100) |
+| Preuve `replacement-started-period` | ✅ 36/36. Cas : exemple validé (26 470 ; trace ; fenêtre ; premier candidat inchangé ; places non doublées ; contrat aux horaires du contrat source ; offre modifiée sans effet) ; seuils (4 h exactement, 4 h − 1 µs → 16 176, désistement à 3 h → 16 176, toutes trop proches, H−2 exacte et 1 µs avant) ; journées conservées et second désistement de la même mission (7 352 puis 8 823) ; nuit (29 347) ; dates annulées (exclusion à l'ouverture → 19 117, fermeture sur date figée, date hors ensemble sans effet) ; deux désistements, contrats sources 50 000 et 60 000 (26 470 et 19 411) ; concurrence (deux cycles pour une place restante, deux sélections dans un cycle, même demande envoyée trois fois) ; ANN-20 ; avis et e-mail ; hors périmètre (période non commencée, annulation par l'entreprise) ; droits et contrainte du montant |
+| Premiers passages de la preuve | 1er : 19 cas réussis puis arrêt. Causes : texte « XAF » encore en base (migration appliquée avant la correction du libellé), fixture qui faisait postuler un candidat après que la seule place était prise (`no_positions`), avertissement de purge (§60.3). 2e : 36/36 avec avertissement de purge persistant (§60.3, seconde cause). 3e : 36/36, aucune donnée résiduelle (offres, cycles, journées figées : 0) |
+| Suite RLS complète (`pnpm test:rls`, pile réinitialisée, SQL final) | ✅ **45/45 preuves** (journal conservé hors dépôt) |
+| Navigateur (Chrome sans interface par CDP, 375 × 812 tactile, script hors dépôt, FR puis EN) | ✅ **15/15** au dernier passage : journées, horaires et montant fixe avant la confirmation ; envoi bloqué sans la case ; confirmation ; carte de l'entreprise (journées, montant, base de calcul), candidature « Remplacement » ; contrat proposé (trois journées, 26 470, mention du remplacement) ; candidat informé de la sélection sans rechargement, aussi après une coupure réseau (EN) ; aucun défilement horizontal ; aucune erreur JavaScript. Passages précédents : sélecteurs du script erronés (fenêtre sans `role="dialog"` ; clic recouvert par la barre fixe pendant un défilement doux ; bouton de la candidature ordinaire au lieu de la confirmation de remplacement, qui recevait à juste titre `no_positions`) ; deux défauts réels trouvés et corrigés (§60.3). Un échec EN du clic côté entreprise, sans dialogue ouvert, n'a pas été reproduit après l'ajout d'une attente de 1,5 s avant le clic : cause non établie |
+
+### 60.5 Revue de conformité des montants et textes (2026-11-27)
+
+Consigne utilisateur du 2026-11-27 : règle permanente ajoutée à `AGENTS.md` (« Conformité des montants et des textes »), appliquée aux seuls montants et textes modifiés par 17d-4c. Elle ne tranche aucun des trois cas du §60.2.
+
+Références : ANN-19 (`[UV]` 2026-11-25 et 2026-11-27), MNT-01 (montant fixe figé au contrat), MNT-06 (montant reconnu, information seulement, formule « à confirmer »), MNT-12 et MNT-13 (arrondi d'un versement et traitement financier : non décidés, non touchés), ANN-14, ANN-20, ANN-21, ANN-22 ; SRS §5.2 (paragraphe « Période déjà commencée »).
+
+| Élément | Constat | Suite |
+|---|---|---|
+| Montant (base) | Source : `contract_data` du contrat source (montant et journées), jamais l'offre ; unité XAF entière ; périmètre : ce seul contrat ; formule et arrondi conformes à ANN-19 (floor du total, une fois), tracés et contrôlés par contrainte ; borne : montant < 1 → aucun cycle (§60.2, cas 1, provisoire) | conforme |
+| Montants distincts | Annoncé (offre : inchangé, non utilisé), contractuel (`contract_pay`, figé au contrat du remplaçant), reconnu (MNT-06, inchangé pour le premier candidat : preuve 23 529,4118 avant et après), versé (aucun) | conforme |
+| Textes de la base de calcul (candidat, entreprise, contrat) | Imprécis : « au prorata des heures prévues de ces journées dans le contrat initial » ne disait pas **de quel montant** ni **sur quelle assiette** | **corrigé** (FR/EN) : « montant du contrat initial au prorata des heures prévues de ces journées sur celles de toute la période, total arrondi au franc inférieur » |
+| Carte de l'entreprise | « Le contrat du candidat désisté ne change pas » pouvait laisser croire que son engagement sur les journées abandonnées tient encore | **corrigé** : « Le contrat signé du candidat désisté n'est pas modifié » (EN : « signed contract is not modified ») |
+| Introduction, fenêtre de confirmation, consentement | Exacts : journées seulement, horaires du contrat initial, montant fixe, ancienne candidature inchangée ; aucune promesse de sélection, paiement ni remboursement. Introduction propre aux journées restantes : un cycle `scope` et un cycle `remaining_days` ne peuvent pas être visibles ensemble sur la même offre (le second suppose une période complète commencée, le premier une journée au choix ou une période non commencée) | conforme |
+| Avis dans l'application (SQL) | FR/EN cohérents avec l'écran : nombre de journées, première et dernière date, montant fixe (`26 470 F CFA` / `26,470 CFA francs`, même convention que `formatXaf`) | conforme |
+| E-mail | Liste les journées figées (même ensemble que l'écran), sans montant : choix de 17d-4b (aucun montant dans l'e-mail), non rouvert. Aucune affirmation inexacte : le montant est lu sur l'offre ouverte depuis le lien | **écart restant** : l'e-mail ne dit pas que le contrat est limité à ces journées ni son montant (l'avis dans l'application le dit) ; à décider s'il faut l'ajouter |
+| Contrat (fiche) | Montant suivi de « pour la mission » et de la base « Forfait par mission, par candidat » : exact, la mission du remplaçant étant limitée aux journées figées ; l'en-tête « Période complète · 3 journées » est exact (engagement sur toutes ces journées) et l'encadré de remplacement précise le périmètre | conforme ; libellé « Période complète » à revoir si une formulation propre au remplacement est souhaitée (non bloquant) |
+| SRS, registre | Formule et arrondi identiques à ANN-19 et à l'écran ; « sans arrondi nouveau » remplacé sur ce seul périmètre (§60.1) | conforme |
+
+Vérifications après correction : `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check .`, `pnpm test` (58 fichiers, 705 tests) ✅. Textes seulement (aucune clé, route, RPC ni SQL modifiés) : la suite RLS n'est pas concernée et n'a pas été relancée. Le parcours navigateur n'a pas été relancé : les fragments qu'il contrôle (« arrondi au franc inférieur », « rounded down », « montant fixe indiqué », « Montant fixe du contrat proposé », absence de « ne changent pas » / « do not change ») restent présents ou absents à l'identique ; le rendu à 375 px des phrases allongées n'a donc pas été revu à l'écran.
+
+### 60.6 Présentation validée le 2026-11-27 et vérification à 375 px
+
+Validation `[UV]` du 2026-11-27 (« Je valide les ajustements proposés »), enregistrée dans ANN-19 avec sa portée : présentation seulement, formule inchangée ; elle ne tranche pas les trois cas du §60.2. Règle appliquée : `AGENTS.md`, « Conformité des montants et des textes ».
+
+| Point validé | Mise en œuvre | Correspondance vérifiée |
+|---|---|---|
+| 1. E-mail sans montant, périmètre précisé | `replacement_email_render` ajoute `kind` aux paramètres figés ; `lib/email/replacement-alert.ts` ajoute, pour `remaining_days` seulement, « Ce remplacement concerne uniquement les journées indiquées. Consultez l'offre pour voir le montant proposé et confirmer votre intérêt. » (EN : « This replacement only concerns the days shown. View the offer to see the proposed amount and confirm your interest. »), en texte et en HTML, après la liste des journées. Rendu figé avant 17d-4c (sans `kind`) ou cycle ordinaire : contenu inchangé | Test : phrase présente pour `remaining_days`, absente sinon, aucun montant dans l'e-mail ; preuve E2 : `kind = remaining_days` dans le rendu en file, aucun envoi. Les e-mails des cycles ordinaires (17d-4b) ne changent pas : la validation répond à l'écart relevé pour 17d-4c |
+| 2. Fiche du contrat | En-tête « Remplacement · N journées » / « Replacement · N days », mention « L'engagement porte sur toutes les journées listées. » / « The commitment covers all the days listed. » ; liste des journées affichée même pour une seule journée | Navigateur E2 (FR et EN) |
+| 3. Base de calcul | « montant du contrat source du candidat remplacé au prorata des heures prévues de ces journées sur celles de toutes les journées de ce contrat, total arrondi au franc inférieur » (candidat, entreprise, contrat) ; horaires : « aux horaires du contrat du candidat remplacé » | Code : `replacement_cycle_on_started_withdrawal` lit le contrat de la candidature qui se désiste (`contracts.application_id = v_app.id`), son montant et ses journées, avec les minutes de **toutes** ses journées au dénominateur (d'où « toutes les journées de ce contrat » plutôt que « toute la période ») ; les horaires des journées figées viennent de ce même contrat. Pour un premier remplacement, ce contrat est le contrat initial. Les remplacements successifs restent au §60.2 ; aucun texte ne les décide |
+| 4. 375 px, FR et EN | Parcours navigateur étendu (21 contrôles) : textes allongés sans débordement (aucun élément hors écran ni texte coupé dans la section du candidat, la fenêtre, la carte de l'entreprise et la fiche) ; case de consentement et bouton « Confirmer » visibles, non masqués (élément au point central) et actifs après la case ; case et bouton « Signer et sélectionner » visibles et non masqués | Captures relues : fenêtre entière au-dessus de la barre fixe, aucun élément masqué. Aucun débordement trouvé, aucune correction de mise en page nécessaire |
+
+Vérifications : `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check .`, `pnpm test`, `pnpm build` ✅. Pile `easyjob-proof` réinitialisée sur le SQL final, types générés identiques. Preuves concernées seulement (changement de présentation, pas de suite complète) : `replacement-started-period` 36/36, `replacement-emails` 55/55. Navigateur 21/21 (375 × 812, FR puis EN, aucune erreur JavaScript). Aucun envoi réel (`EMAIL_TRANSPORT=disabled`), `EMAIL_REPLY_TO` vide.
+
+Écart restant (hors validation, non modifié) : la clause générale du contrat formel (« régler au candidat le montant forfaitaire convenu pour la mission, qui couvre toutes les journées prévues au contrat ») s'applique telle quelle au contrat du remplaçant ; elle est exacte pour ses journées, mais n'a pas été revue dans ce lot.
+
+### 60.7 Arbitrages du §60.2 validés le 2026-11-27 et finalisation
+
+Validation `[UV]` du 2026-11-27 : « Je valide les trois arbitrages du §60.2. Enregistre cette validation [UV] du 27 novembre 2026 avec la proposition et mon « oui », puis finalise 17d-4c. » La proposition est celle du §60.2 (exemples conservés) ; les règles retenues sont enregistrées dans ANN-19 (6 à 8) et ANN-20. Règle de conformité appliquée : `AGENTS.md`, « Conformité des montants et des textes ».
+
+| Arbitrage | Règle livrée | Exemple chiffré (preuve) |
+|---|---|---|
+| 1. Montant nul | Aucun cycle ni contrat à zéro (la contrainte du cycle exige toujours au moins 1 XAF) ; nouvelle table `replacement_open_refusals` : raison `zero_amount`, calcul complet (montant source, minutes, valeur exacte, arrondi), contrat source et filiation, une ligne par désistement et mission ; avis « Remplacement non ouvert » / « Replacement not opened » à l'entreprise, une seule fois (relance comprise) ; désistement enregistré ; aucun montant minimum | Contrat de 1 XAF, J1 réalisée, J2 (8 h) abandonnée : floor(1 × 480 ÷ 960) = 0 (valeur exacte 0,5) → aucun cycle, trace, avis (Z1, Z2). Remplaçant sortant : premier cycle floor(2 × 960 ÷ 1 440) = 1 XAF, puis J3 abandonnée → floor(1 × 480 ÷ 960) = 0 (Z3) |
+| 2. Remplaçant sortant avant son début | `replacement_cycle_on_started_withdrawal` accepte le remplaçant sélectionné par un cycle `remaining_days`, même avant le début de son propre contrat, pour un désistement total ou partiel ; journées admissibles et seuils d'ANN-14 inchangés (ensemble figé, 4 h, H−2 depuis la première journée retenue) ; contrat source = son contrat (montant et horaires) ; `parent_cycle_id` garde la filiation ; aucun cycle existant prolongé ni rouvert (le premier reste pourvu) ; la voie 17d-4a l'écarte ; capacité par journée et verrou de l'offre inchangés | Ensemble identique : contrat de B 26 470 XAF sur 1 080 min, J3–J5 reprises → 26 470 conservé (S1). Sous-ensemble J3–J4 : floor(26 470 × 720 ÷ 1 080) = 17 646 (le contrat initial aurait donné 17 647) (S6). J3 à 3 h exclue : floor(26 470 × 660 ÷ 1 080) = 16 176, début et H−2 depuis J4 (S7) |
+| 3. Portée de l'exclusion | Cycle `remaining_days` : candidat exclu (`replacement_own_withdrawal`) si l'une des journées qu'il a abandonnées dans les engagements remplacés par ce cycle **ou ses ancêtres** (`replacement_cycle_lineage`) est une date figée du cycle ; le contrôle « toute la portée » de 17d-4a ne vaut plus que pour les cycles `scope` (règle de 17d-4a inchangée) | D, désisté de toute la période d'un **autre** engagement avant le début, n'est plus exclu du cycle qui remplace A et peut revenir volontairement (W3). D, désisté de toute la période, reste exclu du cycle qui remplace son remplaçant E (filiation depuis le cycle 17d-4a), I admis (W4). A et B exclus du cycle de B, C et D admis (S4) |
+
+Avis « Remplacement non ouvert » et ANN-22 : **non tranché**, voir §60.8 (la lecture « non retenu par ANN-22 » d'une première version de ce compte rendu était une interprétation d'agent, retirée).
+
+Contrôle négatif ajouté : un remplaçant issu d'un cycle 17d-4a (période non commencée) qui se désiste partiellement avant le début reste hors d'ANN-19 (aucun cycle, aucune trace) (H3).
+
+Conformité des textes : seul texte nouveau, l'avis à l'entreprise (FR/EN), produit en base : il nomme les journées abandonnées retenues, la raison (« nul après arrondi au franc inférieur ») et le maintien du désistement, sans promesse. Les textes existants restent exacts : « contrat source du candidat remplacé » désigne désormais aussi le contrat du remplaçant sortant ; la clause générale du contrat formel (« régler au candidat le montant forfaitaire convenu pour la mission, qui couvre toutes les journées prévues au contrat ») reste exacte pour les journées du remplaçant et n'est pas modifiée.
+
+Vérifications (état final, 2026-11-27/28) :
+
+| Contrôle | Résultat |
+|---|---|
+| Empreintes des migrations | Migrations suivies inchangées (`git diff` vide) ; 57 fichiers identiques (SHA-256) entre le dépôt et la pile de preuve ; 57 versions appliquées, dernière `20261130120000` |
+| Réinitialisation d'`easyjob-proof` | 1re tentative en échec à « Initialising schema » (`LegacyDbSetupError: error running container: exit 1`, conteneur d'initialisation du CLI, avant toute migration, aucune erreur SQL journalisée ; cause exacte non établie, sortie conservée hors dépôt) ; 2e tentative réussie, toutes migrations appliquées |
+| Types générés | identiques à `lib/database.types.ts` (nouvelle colonne `parent_cycle_id`, nouvelle table `replacement_open_refusals`) |
+| Preuves ciblées | `replacement-started-period` **50/50** (36 cas d'origine + S1–S7, Z1–Z3, W3–W4, H3, X3), `replacement-cycles` 61/61, `replacement-emails` 55/55 |
+| Suite RLS complète (`pnpm test:rls`, SQL final) | 1er passage **40/45**. Échecs : `job-deadlines`, `job-moderation`, `job-closure`, `candidate-selection`, des erreurs de connexion consécutives (`ECONNRESET` sur l'API 54421, `Connection terminated unexpectedly` sur la base 54422) sans redémarrage de conteneur ni erreur fatale de Postgres (coupure de la redirection réseau locale, cause exacte non établie) ; `candidate-cancellations` 31/32 : A1 refuse tout « 48 » dans le corps de l'avis de désistement, qui contenait l'heure « 23:48 » (assertion dépendante de la minute d'exécution, test non modifié par ce lot ; défaut du test signalé, non corrigé). Relance unique des cinq, sans changement : **5/5**. Les 45 preuves passent sur l'état final |
+| Navigateur (375 × 812, FR puis EN) | **23/23** : parcours précédent (21) + avis « Remplacement non ouvert » / « Replacement not opened » lisible, sans débordement (captures relues). Une variation de réputation non acquittée (cause `profile`, 0 → 0,5, profil complété par la fixture, sans lien avec 17d-4c) affiche une bannière existante qui a intercepté un clic au premier passage ; le script journalise la cause et ferme la bannière avant d'agir |
+| Dépôt | `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check .`, `pnpm test` (58 fichiers, 711 tests), `pnpm build` |
+
+Aucun commit, push, fusion, déploiement ni envoi réel ; `EMAIL_REPLY_TO` vide, `EMAIL_TRANSPORT=disabled` sur la pile de preuve, SMTP de Supabase Auth inchangé. 17d-4c dépend de 17d-4b (`ca55144`, poussé, non fusionné dans `origin/main-dev` au dernier constat) : son intégration est à vérifier avant la PR de 17d-4c.
+
+### 60.8 Préparation pour revue (2026-11-29)
+
+**1. Avis « Remplacement non ouvert » et ANN-22 — non tranché, laissé ouvert.** Texte d'ANN-22 (`[UV]` 2026-11-26) : « alertes de remplacement **suspendues** si le dossier de l'entreprise est invalide ou si son compte est suspendu ; **au rétablissement**, envoi des alertes encore pertinentes : cycle ouvert, places restantes, destinataires revérifiés ; la règle couvre les alertes dans l'application **et** par e-mail ». Arbitrage 1 d'ANN-19 (`[UV]` 2026-11-27) : « informer l'entreprise que le remplacement n'a pas pu être ouvert », sans condition. Aucun texte ne dit si cet avis, émis quand **aucun** cycle n'existe, est une « alerte de remplacement » ; le critère de renvoi d'ANN-22 (« cycle ouvert, places restantes ») ne s'y applique pas. La phrase « non retenu par ANN-22 » de la première version du §60.7 était une interprétation d'agent : retirée du registre, du SRS, de l'AUDIT et du commentaire de la migration. Comportement provisoire `[CT]`, ni validé ni retenu comme lecture : avis envoyé immédiatement.
+
+> **Question à trancher.** Quand un désistement aboutit à un montant nul (aucun remplacement ouvert) alors que le dossier de l'entreprise est invalide ou que son compte est suspendu, l'avis « Remplacement non ouvert » doit-il être : **A)** envoyé immédiatement (comportement provisoire actuel) ; **B)** retenu, puis envoyé une fois au rétablissement (préciser alors s'il reste « pertinent » sans limite de temps, ou jusqu'à la date de la première journée abandonnée) ; **C)** retenu sans envoi ultérieur ? Exemple : entreprise suspendue ; contrat de 1 XAF, J1 réalisée, J2 (8 h) abandonnée → floor(1 × 480 ÷ 960) = 0 → aujourd'hui, avis immédiat.
+
+**2. Test instable de `candidate-cancellations` corrigé.** Cause observée le 2026-11-27 : A1 refusait tout « 48 » dans l'avis de désistement, qui contenait l'heure « 23:48 ». Nouvelle garde `FORBIDDEN_COMPANY_NOTICE` : refuse plan, sanction, « hors délai », « délai » et toute mention de délai (`48 h`, `48h`, `48 heures`, `48 hours`, `J−48`, `J-48 h`, `24 h`) ; accepte une heure (chiffre précédé de « : » ou d'un chiffre). Cas A0 ajouté : vérifie la garde elle-même (trois textes avec heures acceptés, dix textes interdits refusés). Aucune relance automatique ajoutée.
+
+**3. Suite RLS complète, un seul passage, SQL final.** Docker Desktop était arrêté (moteur injoignable) : démarré localement, pile `easyjob-proof` redémarrée, puis réinitialisée (57 migrations, empreintes identiques au dépôt, commentaire mis à jour présent en base), types générés identiques, application de preuve reconstruite. Résultat : **45/45 preuves réussies**, aucune erreur de connexion (`ECONNRESET`, `fetch failed`, `LegacyDbConnectError` absents du journal) ; `candidate-cancellations` 33/33 (A0, A1 compris) ; `replacement-started-period` 50/50, `replacement-cycles` et `replacement-emails` réussies. Les coupures du 2026-11-27 (§60.7) ne se sont pas reproduites ; leur cause exacte reste non établie.
+
+**4. État Git (après `git fetch`, 2026-11-29).** `origin/main-dev` = `81b533b` (17d-4a). `ca55144` (17d-4b) **absent** de `origin/main-dev`, présent seulement sur `origin/feat/lot-17d-4b-replacement-emails` (un commit d'avance). Le travail de 17d-4c repose sur `ca55144` (HEAD, branche `docs/lot-17d-4c-cadrage`). Base nécessaire pour une PR dépendante : une branche de lot créée depuis `ca55144`, PR ouverte **vers `feat/lot-17d-4b-replacement-emails`** (diff limité à 17d-4c), puis recibler la PR vers `main-dev` après la fusion de 17d-4b. Aucune fusion ni aucun rebase effectués.
+
+**5. Revue du diff final.** 17 fichiers suivis modifiés et 3 nouveaux (migration, preuve, test). Hors du lot 17d-4c proprement dit, demandés dans cette session : `AGENTS.md` (règle de conformité, consigne du 2026-11-27) et `scripts/proof-candidate-cancellations.ts` (point 2) ; à isoler dans des commits distincts. Aucun fichier `.env*`, aucun jeton ni clé, aucune donnée personnelle réelle (comptes de preuve fictifs). Cohérence vérifiée : `replacement_open_refusals`, `parent_cycle_id`, `replacement_cycle_lineage` présents dans la migration, les types générés et la documentation ; 45 preuves enregistrées et 45 annoncées ; 50 cas de `replacement-started-period` annoncés dans le registre et la procédure. Contrôles du dépôt après ces modifications : `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check .`, `pnpm test` (58 fichiers, 711 tests), `pnpm build` ✅. Parcours navigateur non relancé : aucun écran modifié depuis son dernier passage (23/23, §60.7).
+
+### 60.9 Avis « Remplacement non ouvert » : option A appliquée et validée (2026-11-29)
+
+**Statut : validée `[UV]` par l'utilisateur le 2026-11-29** (confirmation distincte, voir la fin de ce paragraphe). Option A de la question du §60.8 : l'avis est une notification d'information, envoyée immédiatement, y compris si le dossier de l'entreprise est invalide ou son compte suspendu ; la suspension des alertes de recrutement ne le bloque pas ; il n'ouvre aucun cycle et ne réactive aucun droit de recrutement ; il est émis une seule fois pour le même événement, même après relance ou rétablissement ; aucun nouvel envoi au rétablissement ; les protections d'ANN-22 restent entières pour les véritables alertes de recrutement. **Provenance corrigée le 2026-11-29** : la première version de ce paragraphe enregistrait ce choix comme une validation de l'utilisateur (`[UV]`, précisions `[U]`). L'utilisateur a indiqué que ce choix provient d'une recommandation de l'assistant ; faute de confirmation distincte, les marqueurs sont retirés du registre (ANN-22 : `[P]`), du SRS, de la procédure des preuves, de la migration et de la preuve. L'implémentation et les preuves AV1 à AV4 sont conservées. **Confirmation du 2026-11-29** `[UV]` : l'utilisateur a ensuite confirmé l'option A de façon distincte : « Je confirme l'option A : l'avis « Remplacement non ouvert » est émis immédiatement, même si le dossier de l'entreprise est invalide ou son compte suspendu, une seule fois par événement, sans renvoi au rétablissement. Il n'ouvre aucun cycle et ne réactive aucun droit de recrutement. » Le registre (ANN-22, ANN-19), le SRS, la procédure des preuves et les commentaires de la migration et de la preuve sont alignés. Aucun comportement n'est modifié et aucun test n'a été relancé pour ce seul changement documentaire.
+
+**Code.** Aucun changement de comportement : le provisoire du §60.8 était déjà l'option A. Seul le commentaire de la migration change. `[CT]` L'avis est émis par `replacement_cycle_on_started_withdrawal` sans passer par `replacement_company_can_alert`. Il n'est émis qu'à l'insertion de la ligne `replacement_open_refusals`, dont la clé est (désistement, mission). `replacement_alerts_resume` ne parcourt que `replacement_cycles`.
+
+**Preuve** (`replacement-started-period`, cas AV1 à AV4, ajoutés ; le préfixe N était déjà pris par le cas de nuit N1) :
+
+- AV1 et AV3 : avec un dossier invalide, puis avec un compte suspendu, l'avis part immédiatement. Il reste unique malgré une relance de la même demande, et aucun cycle n'est ouvert. Un vrai cycle ouvert au même moment garde ses alertes retenues (`alerts_withheld`, aucun avis à l'entreprise ni au candidat).
+- AV2 et AV4 : après le rétablissement, deux passages de `replacement_email_sweep` et une nouvelle relance ne créent aucun nouvel avis : toujours une seule trace et aucun cycle. Les alertes du vrai cycle sont envoyées une fois, ce qui montre qu'ANN-22 est inchangé.
+
+Premier passage en échec, sortie conservée hors dépôt. Cause : un candidat de la fixture postulait après la sélection sur une offre à une place (`apply d: no_positions`). Corrigé : tous les candidats postulent avant la sélection. Second passage : **54/54**, sans avertissement de purge.
+
+**Contrôles réexécutés** (seuls ceux affectés) :
+
+- réinitialisation d'`easyjob-proof` (57 migrations, commentaire présent en base) ;
+- types générés identiques ;
+- preuve ciblée `replacement-started-period` ;
+- `pnpm typecheck`, `pnpm lint`, `pnpm exec prettier --check .`.
+
+Non relancés : la suite RLS complète (45/45 au §60.8, aucun comportement modifié), `pnpm test` (aucun test unitaire touché), `pnpm build` (aucun code applicatif modifié) et le parcours navigateur (aucun écran modifié).
+
+**Dépendance.** 17d-4c repose sur 17d-4b (`ca55144`), absent d'`origin/main-dev` (`81b533b`) au constat du 2026-11-29.
+
+**Reste à faire (hors consigne)** : commit sur une branche dédiée au lot (créée depuis `ca55144`, ou rebasée sur `main-dev` après la fusion de 17d-4b), PR vers `main-dev`. Cas du §60.2 : validés le 2026-11-27 et implémentés (§60.7). Aucun commit, push, fusion, déploiement ni envoi réel n'a été fait.
